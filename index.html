@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <title>DHT Video Stream Example</title>
     <style>
-        body { font-family: Arial, sans-serif; margin: 40px; background: #f9f9f9; }
-        #container { max-width: 700px; margin: auto; background: #fff; padding: 30px; border-radius: 10px; box-shadow: 0 2px 12px #0001; }
+        body { font-family: Arial, sans-serif; margin: 18px; background: #f9f9f9; }
+        #container { max-width: 100%; margin: auto; }
         video { width: 100%; max-width: 640px; margin-top: 20px; border-radius: 8px; background: #222; }
         input[type="text"] { width: 80%; padding: 8px; font-size: 1em; }
         button { padding: 8px 16px; font-size: 1em; margin-left: 8px; }
@@ -16,7 +16,7 @@
 <div id="container">
     <div id="peerList" style="margin-top:18px;color:#444;font-size:0.97em;"></div>
     <div id="connect">
-        <hr style="margin:24px 0 12px 0;">
+        <hr style="margin:6px 0 6px 0;">
         <h3>Manual Peer Connect (WebRTC)</h3>
         <div style="margin-bottom:8px;">
             <button id="createOfferBtn">Create Offer</button>
@@ -28,18 +28,20 @@
         </div>
         <textarea id="peerSignalOut" placeholder="Your offer/answer will appear here..." style="width:100%;height:60px;" readonly></textarea>
         <div id="peerConnectStatus" style="color:#888;font-size:0.95em;margin-top:4px;"></div>
-        <hr style="margin:24px 0 12px 0;">
+        <hr style="margin:6px 0 6px 0;">
+        <div id="status"></div>
     </div>
 
-    <div id="status"></div>
-    <div id="nodeId" style="margin-top:10px;color:#888;font-size:0.95em;"></div>
+    <div id="nodeId" style="margin-top:6px;color:#888;font-size:0.95em;"></div>
     <div id="nodeInfo" style="margin-top:6px;color:#666;font-size:0.93em;white-space:pre-wrap;"></div>
 
-    <hr style="margin:24px 0 12px 0;">
+    <hr style="margin:6px 0 6px 0;">
     <h3>P2P Chat (IRC-style)</h3>
     <div id="chatLog" style="height:160px;overflow-y:auto;background:#f4f4f4;border:1px solid #ccc;padding:8px 6px 8px 8px;margin-bottom:8px;font-size:0.98em;"></div>
-    <input type="text" id="chatInput" placeholder="Type a message..." style="width:75%;padding:7px;font-size:1em;">
-    <button id="chatSendBtn">Send</button>
+    <div style="display:flex;align-items:center;">
+        <input type="text" id="chatInput" placeholder="Type a message..." style="width:75%;padding:7px;font-size:1em;">
+        <button id="chatSendBtn">Send</button>
+    </div>
 </div>
 
 <!--
