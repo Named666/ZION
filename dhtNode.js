@@ -137,6 +137,7 @@ export class DHT extends EventEmitter {
         // Repeat for group2 and group3 if desired
     }
 
+
     /**
      * Setup PeerWireProtocol and data channel handlers for a peer connection.
      * @private
@@ -655,7 +656,7 @@ export class DHT extends EventEmitter {
 
     // --- WebRTC Bootstrapping ---
     async createOfferBundle() {
-        return this.webrtc.createOfferBundle(this.publicKey);
+        return this.webrtc.createOfferBundle();
     }
     async receiveAnswer(fromNodeId, base64Answer) {
         return this.webrtc.receiveAnswer(fromNodeId, base64Answer);

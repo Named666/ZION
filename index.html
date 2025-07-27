@@ -229,7 +229,8 @@ acceptOfferBtn.onclick = async () => {
     updatePeerList();
     try {
         const bundle = JSON.parse(input);
-        if (bundle.pubkey && bundle.signal) {
+        if (bundle.bool && bundle.signal) {
+            console.log('Received offer bundle:', bundle);
             // This is an offer, respond to it
             peerConnectStatus.textContent = 'Responding to offer...';
             const answerBundle = await dht.respondToOffer(bundle);

@@ -10,11 +10,28 @@ export class WebRTCManager {
         this.onConnectionStateChange = onConnectionStateChange;
     }
 
-    async createOfferBundle(publicKey) {
+    async createDataChannelForPeer(toNodeId, label = "chat") {
+        const pc = this.activeConnections.get(toNodeId);
+        if (!pc) {
+            console.error('[WebRTC] No active connection found for peer', toNodeId);
+            return;
+        }
+        // check if a data channel already exists
+        if (this.dataChannels.has(toNodeId)) {
+            console.warn('[WebRTC] Data channel already exists for peer', toNodeId);
+            return this.dataChannels.get(toNodeId);
+        }
+        const dc = pc.createDataChannel(label);
+        this.dataChannels.set(toNodeId, dc);
+        this._setupDataChannelEvents(toNodeId, dc);
+        return dc;
+    }
+
+    async createOfferBundle() {
         const pc = new RTCPeerConnection({ iceServers: [
             { urls: 'stun:stun.l.google.com:19302' }
         ] });
-        const dc = pc.createDataChannel("zion");
+        const dc = pc.createDataChannel("chat");
         // The offer is for a remote peer, but we don't know their nodeId yet. Use a temp key until answer is received.
         // We'll store under a special key and re-map later if needed.
         const tempKey = '__pending_offer__';
@@ -29,9 +46,9 @@ export class WebRTCManager {
         this._storeConnection(tempKey, pc, dc);
         return {
             id: this.nodeId,
-            pubkey: publicKey,
             signal: toBase64Url(JSON.stringify(pc.localDescription)),
-            candidates: candidates.map(c => c.toJSON())
+            candidates: candidates.map(c => c.toJSON()),
+            bool: true // True indicates this is an offer
         };
     }
 
@@ -164,7 +181,8 @@ export class WebRTCManager {
         return {
             id: this.nodeId,
             signal: toBase64Url(JSON.stringify(pc.localDescription)),
-            candidates: answerCandidates.map(c => c.toJSON())
+            candidates: answerCandidates.map(c => c.toJSON()),
+            bool: false // False indicates this is an answer
         };
     }
 
