@@ -69,6 +69,72 @@ export class DHT extends EventEmitter {
         this.findNode = (toNodeId, args = {}, onResponse) => this.krpc.krpcQuery(toNodeId, 'find_node', args, onResponse);
         this.getPeers = (toNodeId, args = {}, onResponse) => this.krpc.krpcQuery(toNodeId, 'get_peers', args, onResponse);
         this.announcePeer = (toNodeId, args = {}, onResponse) => this.krpc.krpcQuery(toNodeId, 'announce_peer', args, onResponse);
+
+        // Relay signaling helpers
+        this.relayOffer = (targetNodeId, offer, cb) => this.krpc.krpcQuery(targetNodeId, 'relay_offer', { target: targetNodeId, offer }, cb);
+        this.relayAnswer = (targetNodeId, answer, cb) => this.krpc.krpcQuery(targetNodeId, 'relay_answer', { target: targetNodeId, answer }, cb);
+        this.relayCandidate = (targetNodeId, candidate, cb) => this.krpc.krpcQuery(targetNodeId, 'relay_candidate', { target: targetNodeId, candidate }, cb);
+
+        // Listen for incoming relay messages (from KRPC)
+        if (this.webrtc && this.webrtc.onDataChannel) {
+            const origOnDataChannel = this.webrtc.onDataChannel;
+            this.webrtc.onDataChannel = (nodeId, dc) => {
+                if (origOnDataChannel) origOnDataChannel(nodeId, dc);
+                if (dc) {
+                    dc.addEventListener('message', (event) => {
+                        try {
+                            const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+                            if (msg && msg.type === 'relay_offer') {
+                                this._onRelayOffer(msg.from, msg.offer);
+                            } else if (msg && msg.type === 'relay_answer') {
+                                this._onRelayAnswer(msg.from, msg.answer);
+                            } else if (msg && msg.type === 'relay_candidate') {
+                                this._onRelayCandidate(msg.from, msg.candidate);
+                            }
+                        } catch (e) {}
+                    });
+                }
+            };
+        }
+    }
+
+    // --- Relay signaling message handlers ---
+    _onRelayOffer(fromNodeId, offer) {
+        // Application should handle this: e.g., call receiveOffer(offer) or show in UI
+        if (this.onRelayOffer) {
+            this.onRelayOffer(fromNodeId, offer);
+        } else {
+            // Default: log
+            console.log('[DHT] Received relay_offer from', fromNodeId, offer);
+        }
+    }
+
+    _onRelayAnswer(fromNodeId, answer) {
+        if (this.onRelayAnswer) {
+            this.onRelayAnswer(fromNodeId, answer);
+        } else {
+            console.log('[DHT] Received relay_answer from', fromNodeId, answer);
+        }
+    }
+
+    _onRelayCandidate(fromNodeId, candidate) {
+        if (this.onRelayCandidate) {
+            this.onRelayCandidate(fromNodeId, candidate);
+        } else {
+            console.log('[DHT] Received relay_candidate from', fromNodeId, candidate);
+        }
+    }
+    // --- Peer Discovery and Offer Forwarding ---
+    // Call this after connecting to a new peer to discover and connect to more peers
+    discoverAndRelayOffers(infoHash) {
+        // For each peer discovered via get_peers, relay an offer
+        for (const [peerId, peerInfo] of (this.routingTable.groups.group1.entries())) {
+            if (peerId !== this.nodeId) {
+                // Example: send offer (application should generate offer and call relayOffer)
+                // this.relayOffer(peerId, offer, cb);
+            }
+        }
+        // Repeat for group2 and group3 if desired
     }
 
     /**
@@ -120,7 +186,7 @@ export class DHT extends EventEmitter {
             if (isKRPC) {
                 this.handleKRPC(nodeId, msg);
             } else {
-                this.handlePieceMessage(nodeId, msg, dc);
+                // console.warn('[WebRTC] Received non-PWP message:', msg);
             }
         };
         // Only send handshake when channel is open

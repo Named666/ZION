@@ -15,30 +15,31 @@
 <body>
 <div id="container">
     <div id="peerList" style="margin-top:18px;color:#444;font-size:0.97em;"></div>
-
-    <hr style="margin:24px 0 12px 0;">
-    <h3>Manual Peer Connect (WebRTC)</h3>
-    <div style="margin-bottom:8px;">
-        <button id="createOfferBtn">Create Offer</button>
-        <button id="acceptOfferBtn">Accept Offer</button>
+    <div id="connect">
+        <hr style="margin:24px 0 12px 0;">
+        <h3>Manual Peer Connect (WebRTC)</h3>
+        <div style="margin-bottom:8px;">
+            <button id="createOfferBtn">Create Offer</button>
+            <button id="acceptOfferBtn">Accept Offer</button>
+        </div>
+        <textarea id="peerSignalIn" placeholder="Paste offer/answer here..." style="width:100%;height:60px;"></textarea>
+        <div style="margin:6px 0;">
+            <button id="submitSignalBtn">Submit</button>
+        </div>
+        <textarea id="peerSignalOut" placeholder="Your offer/answer will appear here..." style="width:100%;height:60px;" readonly></textarea>
+        <div id="peerConnectStatus" style="color:#888;font-size:0.95em;margin-top:4px;"></div>
+        <hr style="margin:24px 0 12px 0;">
     </div>
-    <textarea id="peerSignalIn" placeholder="Paste offer/answer here..." style="width:100%;height:60px;"></textarea>
-    <div style="margin:6px 0;">
-        <button id="submitSignalBtn">Submit</button>
-    </div>
-    <textarea id="peerSignalOut" placeholder="Your offer/answer will appear here..." style="width:100%;height:60px;" readonly></textarea>
-    <div id="peerConnectStatus" style="color:#888;font-size:0.95em;margin-top:4px;"></div>
 
-    <hr style="margin:24px 0 12px 0;">
-
-    <h2>Stream Video from Magnet Link (DHT/WebRTC)</h2>
-    <input type="text" id="magnetInput" placeholder="Paste magnet link here...">
-    <button id="streamBtn">Stream</button>
     <div id="status"></div>
     <div id="nodeId" style="margin-top:10px;color:#888;font-size:0.95em;"></div>
     <div id="nodeInfo" style="margin-top:6px;color:#666;font-size:0.93em;white-space:pre-wrap;"></div>
 
-    <div id="videoContainer"></div>
+    <hr style="margin:24px 0 12px 0;">
+    <h3>P2P Chat (IRC-style)</h3>
+    <div id="chatLog" style="height:160px;overflow-y:auto;background:#f4f4f4;border:1px solid #ccc;padding:8px 6px 8px 8px;margin-bottom:8px;font-size:0.98em;"></div>
+    <input type="text" id="chatInput" placeholder="Type a message..." style="width:75%;padding:7px;font-size:1em;">
+    <button id="chatSendBtn">Send</button>
 </div>
 
 <!--
@@ -48,8 +49,6 @@
 <script type="module">
 import { DHT, TorrentStreamer } from './index.js';
 // Import noble-secp256k1 if needed for DHT
-// You must ensure TorrentStreamer is available globally, e.g. via <script> or import
-// Example: window.TorrentStreamer = ...
 
 // Demo: create DHT node, pass connection state callback
 const dht = new DHT(null, null, handleConnectionStateChange);
@@ -70,9 +69,6 @@ if (dht && dht.webrtc) {
 }
 
 const status = document.getElementById('status');
-const videoContainer = document.getElementById('videoContainer');
-const streamBtn = document.getElementById('streamBtn');
-const magnetInput = document.getElementById('magnetInput');
 const nodeIdDiv = document.getElementById('nodeId');
 const nodeInfoDiv = document.getElementById('nodeInfo');
 // Manual peer connect UI
@@ -130,12 +126,26 @@ const peerConnectStatus = document.getElementById('peerConnectStatus');
 // Manual WebRTC peer connect logic
 let pendingOfferBundle = null;
 
+function updateNodeInfo() {
+    if (!dht) return;
+    let nodeIdStr = toHex(dht.nodeId);
+    nodeIdDiv.textContent = 'DHT nodeId: ' + nodeIdStr;
+    let info = '';
+    info += 'Peers in Routing Table: ' + (dht.routingTable && dht.routingTable.size ? dht.routingTable.size : (dht.routingTable && dht.routingTable.count ? dht.routingTable.count() : 'n/a')) + '\n';
+    info += 'WebRTC DataChannels: ' + (dht.webrtc && dht.webrtc.dataChannels ? dht.webrtc.dataChannels.size : 'n/a') + '\n';
+    nodeInfoDiv.textContent = info;
+}
+if (dht) updateNodeInfo();
+
 // --- Peer List Management ---
 const peerListDiv = document.getElementById('peerList');
+const connectDiv = document.getElementById('connect');
 // Track all peers and their states
 const peerStates = new Map();
 
 function updatePeerList() {
+    // Count only connected peers
+    const connectedCount = Array.from(peerStates.values()).filter(state => state === 'connected').length;
     if (peerStates.size === 0) {
         peerListDiv.textContent = 'No peers.';
     } else {
@@ -144,6 +154,15 @@ function updatePeerList() {
                 `<span style="font-family:monospace">${toHex(id)}</span> <span style="color:${state === 'connected' ? 'green' : (state === 'connecting' ? 'orange' : 'red')}">[${state}]</span>`
             ).join('<br>');
     }
+    // Hide #connect if at least one peer is connected, show otherwise
+    if (connectDiv) {
+        if (connectedCount > 0) {
+            connectDiv.style.display = 'none';
+        } else {
+            connectDiv.style.display = '';
+        }
+    }
+    updateNodeInfo();
 }
 
 // Listen for WebRTC connection state changes (all states)
@@ -260,41 +279,155 @@ if (dht) {
 
     // More node info
     let info = '';
-    info += 'Public Key: ' + toHex(dht.publicKey) + '\n';
-    info += 'Private Key: ' + (dht.privateKey ? '[hidden, ' + (dht.privateKey.length || '?') + ' bytes]' : 'none') + '\n';
-    info += 'Tracker URL: ' + (dht.trackerUrl || 'none') + '\n';
     info += 'Peers in Routing Table: ' + (dht.routingTable && dht.routingTable.size ? dht.routingTable.size : (dht.routingTable && dht.routingTable.count ? dht.routingTable.count() : 'n/a')) + '\n';
     info += 'WebRTC DataChannels: ' + (dht.webrtc && dht.webrtc.dataChannels ? dht.webrtc.dataChannels.size : 'n/a') + '\n';
-    info += 'Torrents: ' + (dht.torrents ? dht.torrents.size : 'n/a') + '\n';
     nodeInfoDiv.textContent = info;
 }
 
-// Listen for DHT events (optional, for demo)
-dht.on('metadata', (infoHash, meta, files, mimes) => {
-    status.textContent = 'Metadata received: ' + (files && files.length ? files.join(', ') : 'unknown');
-});
-dht.on('download', (pieceIndex, data, total) => {
-    status.textContent = `Downloading... Piece ${pieceIndex + 1} of ${total}`;
-});
-dht.on('done', (infoHash) => {
-    status.textContent = 'Download complete!';
-});
-dht.on('error', (err) => {
-    status.textContent = 'Error: ' + err.message;
+// --- P2P Chat logic ---
+const chatLog = document.getElementById('chatLog');
+const chatInput = document.getElementById('chatInput');
+const chatSendBtn = document.getElementById('chatSendBtn');
+
+
+// --- Typing state helpers ---
+const typingStates = new Map(); // nodeId -> { text, timeout }
+
+function setOwnTypingState(text) {
+    const from = toHex(dht.nodeId);
+    clearOwnTypingState();
+    if (text && text.length > 0) {
+        const timeout = setTimeout(() => {
+            typingStates.delete(from);
+            updateTypingPreviews();
+        }, 30000);
+        typingStates.set(from, { text, timeout });
+    }
+    updateTypingPreviews();
+}
+
+function clearOwnTypingState() {
+    const from = toHex(dht.nodeId);
+    if (typingStates.has(from) && typingStates.get(from).timeout) {
+        clearTimeout(typingStates.get(from).timeout);
+    }
+    typingStates.delete(from);
+    updateTypingPreviews();
+}
+
+function appendChatMessage(msg, isSelf = false) {
+    const div = document.createElement('div');
+    div.textContent = msg;
+    div.style.marginBottom = '2px';
+    if (isSelf) div.style.color = '#0a0';
+    chatLog.appendChild(div);
+    chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+function broadcastChatMessage(text) {
+    if (!text.trim()) return;
+    if (dht && dht.webrtc) {
+        dht.webrtc.broadcast({ type: 'chat', text, from: toHex(dht.nodeId) });
+    }
+    appendChatMessage('me: ' + text, true);
+    broadcastTyping('');
+    clearOwnTypingState();
+}
+
+function broadcastTyping(text) {
+    if (dht && dht.webrtc) {
+        dht.webrtc.broadcast({ type: 'typing', text, from: toHex(dht.nodeId) });
+    }
+}
+
+function updateTypingPreviews() {
+    const previews = chatLog.querySelectorAll('.typing-preview');
+    previews.forEach(el => el.remove());
+    for (const [from, state] of typingStates.entries()) {
+        if (state.text && state.text.length > 0) {
+            const div = document.createElement('div');
+            div.className = 'typing-preview';
+            div.style.color = '#888';
+            div.textContent = `${from} is typing: ${state.text}`;
+            chatLog.appendChild(div);
+        }
+    }
+    chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+chatSendBtn.onclick = () => {
+    const text = chatInput.value.trim();
+    if (text) {
+        broadcastChatMessage(text);
+        chatInput.value = '';
+    }
+};
+
+chatInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+        chatSendBtn.click();
+    }
 });
 
-streamBtn.onclick = () => {
-    const magnet = magnetInput.value.trim();
-    if (!magnet) {
-        status.textContent = 'Please enter a magnet link.';
-        return;
-    }
-    videoContainer.innerHTML = '';
-    status.textContent = 'Starting stream...';
-    // Attach video player to container
-    const video = dht.attachVideoPlayer(magnet, videoContainer, { controls: true, autoplay: true });
-    video.style.marginTop = '18spx';
-};
+chatInput.addEventListener('input', () => {
+    const text = chatInput.value;
+    broadcastTyping(text);
+    setOwnTypingState(text);
+});
+
+// Listen for incoming chat and typing messages
+if (dht && dht.webrtc) {
+    const origOnDataChannel = dht.webrtc.onDataChannel;
+    dht.webrtc.onDataChannel = (nodeId, dc) => {
+        if (origOnDataChannel) origOnDataChannel(nodeId, dc);
+        if (dc) {
+            dc.addEventListener('message', (event) => {
+                try {
+                    const msg = JSON.parse(event.data);
+                    if (msg && msg.type === 'chat' && msg.text) {
+                        const from = msg.from || toHex(nodeId);
+                        appendChatMessage(from + ': ' + msg.text, false);
+                        // Remove typing preview for this user
+                        if (typingStates.has(from) && typingStates.get(from).timeout) {
+                            clearTimeout(typingStates.get(from).timeout);
+                        }
+                        typingStates.delete(from);
+                        updateTypingPreviews();
+                    } else if (msg && msg.type === 'typing') {
+                        const from = msg.from || toHex(nodeId);
+                        if (msg.text && msg.text.length > 0) {
+                            // Set typing state and reset 30s timeout
+                            if (typingStates.has(from) && typingStates.get(from).timeout) {
+                                clearTimeout(typingStates.get(from).timeout);
+                            }
+                            const timeout = setTimeout(() => {
+                                typingStates.delete(from);
+                                updateTypingPreviews();
+                            }, 30000);
+                            typingStates.set(from, { text: msg.text, timeout });
+                        } else {
+                            // Empty text means stop typing
+                            if (typingStates.has(from) && typingStates.get(from).timeout) {
+                                clearTimeout(typingStates.get(from).timeout);
+                            }
+                            typingStates.delete(from);
+                        }
+                        updateTypingPreviews();
+                    }
+                } catch (e) {}
+            });
+            // Remove typing preview if peer disconnects
+            dc.addEventListener('close', () => {
+                const from = toHex(nodeId);
+                if (typingStates.has(from) && typingStates.get(from).timeout) {
+                    clearTimeout(typingStates.get(from).timeout);
+                }
+                typingStates.delete(from);
+                updateTypingPreviews();
+            });
+        }
+    };
+}
 </script>
 </body>
 </html>

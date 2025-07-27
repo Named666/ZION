@@ -18,6 +18,12 @@ export class KRPC {
         this.dht.webrtc.sendMessage(toNodeId, binStr);
     }
 
+    broadcastKRPC(msg) {
+        const bmsg = bencode(msg);
+        const binStr = String.fromCharCode.apply(null, bmsg);
+        this.dht.webrtc.broadcastMessage(binStr);
+    }
+
     handleKRPC(fromNodeId, msg) {
         const m = msg;
         if (!m || !m.y) return;
@@ -35,6 +41,15 @@ export class KRPC {
                 case 'announce_peer':
                     this._krpcAnnouncePeer(fromNodeId, m);
                     break;
+                case 'relay_offer':
+                    this._krpcRelayOffer(fromNodeId, m);
+                    break;
+                case 'relay_answer':
+                    this._krpcRelayAnswer(fromNodeId, m);
+                    break;
+                case 'relay_candidate':
+                    this._krpcRelayCandidate(fromNodeId, m);
+                    break;
             }
         } else if (m.y === 'r' || m.y === 'e') {
             if (m.t && this._krpcCallbacks.has(m.t)) {
@@ -43,6 +58,56 @@ export class KRPC {
                 cb(m);
             }
         }
+    }
+
+    // Relay offer to target peer
+    _krpcRelayOffer(fromNodeId, msg) {
+        const { target, offer } = msg.a || {};
+        if (!target || !offer) return;
+        // Forward to target peer if connected
+        this.dht.sendMessage(target, {
+            type: 'relay_offer',
+            from: fromNodeId,
+            offer
+        });
+        // Optionally, send ack to sender
+        this.sendKRPC(fromNodeId, {
+            t: msg.t,
+            y: 'r',
+            r: { id: this.dht.nodeId, relayed: true }
+        });
+    }
+
+    // Relay answer to target peer
+    _krpcRelayAnswer(fromNodeId, msg) {
+        const { target, answer } = msg.a || {};
+        if (!target || !answer) return;
+        this.dht.sendMessage(target, {
+            type: 'relay_answer',
+            from: fromNodeId,
+            answer
+        });
+        this.sendKRPC(fromNodeId, {
+            t: msg.t,
+            y: 'r',
+            r: { id: this.dht.nodeId, relayed: true }
+        });
+    }
+
+    // Relay ICE candidate to target peer
+    _krpcRelayCandidate(fromNodeId, msg) {
+        const { target, candidate } = msg.a || {};
+        if (!target || !candidate) return;
+        this.dht.sendMessage(target, {
+            type: 'relay_candidate',
+            from: fromNodeId,
+            candidate
+        });
+        this.sendKRPC(fromNodeId, {
+            t: msg.t,
+            y: 'r',
+            r: { id: this.dht.nodeId, relayed: true }
+        });
     }
 
     _krpcPing(fromNodeId, msg) {
