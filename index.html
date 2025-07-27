@@ -2,11 +2,10 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>DHT Video Stream Example</title>
+    <title>DHT Chat Example</title>
     <style>
         body { font-family: Arial, sans-serif; margin: 18px; background: #f9f9f9; }
         #container { max-width: 100%; margin: auto; }
-        video { width: 100%; max-width: 640px; margin-top: 20px; border-radius: 8px; background: #222; }
         input[type="text"] { width: 80%; padding: 8px; font-size: 1em; }
         button { padding: 8px 16px; font-size: 1em; margin-left: 8px; }
         #status { margin-top: 15px; color: #555; }
@@ -14,6 +13,11 @@
 </head>
 <body>
 <div id="container">
+    <div id="roomJoin" style="margin-bottom:12px;">
+        <input type="text" id="roomNameInput" placeholder="Room name..." value="general" style="width:60%;padding:7px;font-size:1em;">
+        <button id="joinRoomBtn">Join</button>
+    </div>
+    <div id="roomInfoHash" style="margin-bottom:8px;color:#888;font-size:0.97em;"></div>
     <div id="peerList" style="margin-top:18px;color:#444;font-size:0.97em;"></div>
     <div id="connect">
         <hr style="margin:6px 0 6px 0;">
@@ -49,7 +53,33 @@
     For this example, we assume all scripts are available in the same directory or properly imported.
 -->
 <script type="module">
-import { DHT, TorrentStreamer } from './index.js';
+import { createRoom } from './magnet.js';
+// Room join logic
+const roomNameInput = document.getElementById('roomNameInput');
+const joinRoomBtn = document.getElementById('joinRoomBtn');
+const roomInfoHashDiv = document.getElementById('roomInfoHash');
+let currentRoomInfoHash = null;
+
+joinRoomBtn.onclick = async () => {
+    const roomName = roomNameInput.value.trim();
+    if (!roomName) {
+        roomInfoHashDiv.textContent = 'Enter a room name.';
+        return;
+    }
+    try {
+        joinRoomBtn.disabled = true;
+        roomInfoHashDiv.textContent = 'Joining room...';
+        const { infoHash } = await createRoom(roomName);
+        currentRoomInfoHash = infoHash;
+        roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
+        joinRoomBtn.disabled = false;
+    } catch (e) {
+        roomInfoHashDiv.textContent = 'Error: ' + e.message;
+        joinRoomBtn.disabled = false;
+    }
+};
+
+import { DHT, TorrentStreamer, toHex } from './index.js';
 // Import noble-secp256k1 if needed for DHT
 
 // Demo: create DHT node, pass connection state callback
@@ -80,8 +110,18 @@ const acceptOfferBtn = document.getElementById('acceptOfferBtn');
 // Also update peer list when a DataChannel is opened
 function handleDataChannelOpen(nodeId, dc) {
     // Always display nodeId as a string from bytes
-    const displayId = toHex(nodeId);
+    const displayId = nodeId;
     // If pending, replace the pending entry with the real nodeId
+    // Add new peer to infoHashPeers map
+    if (dht && dht.infoHashPeers) {
+        if (!dht.infoHashPeers[currentRoomInfoHash]) {
+            dht.infoHashPeers[currentRoomInfoHash] = new Set();
+        }
+        if (!dht.infoHashPeers[currentRoomInfoHash].has(displayId)) {
+            dht.infoHashPeers[currentRoomInfoHash].add(displayId);
+            console.log('Added peer to infoHashPeers:', displayId, 'for room:', currentRoomInfoHash);
+        }
+    }
     if (peerStates.has(displayId)) {
         // If already connected, do nothing
         if (peerStates.get(displayId) === 'connected') {
@@ -91,14 +131,37 @@ function handleDataChannelOpen(nodeId, dc) {
     }
     if (peerStates.has('__pending_offer__')) {
         peerStates.delete('__pending_offer__');
-        updatePeerList();
     }
     peerStates.set(displayId, 'connected');
     updatePeerList();
     status.textContent = `Peer ${displayId}: connected (DataChannel open)`;
     // Debug log
     console.log('Peer', displayId, 'DataChannel open');
-    console.log(dc);
+
+
+    // After connecting, send a get_peers KRPC query for the current room infoHash
+    if (dht && typeof dht.getPeers === 'function' && currentRoomInfoHash) {
+        try {
+            dht.getPeers(nodeId, { id: dht.nodeId, info_hash: currentRoomInfoHash }, (msg) => {
+                if (msg && msg.r && msg.r.values) {
+                    console.log('Discovered peers for room:', currentRoomInfoHash, msg.r.values);
+
+                } else if (msg && msg.r && msg.r.nodes) {
+                    console.log('Discovered nodes for room:', currentRoomInfoHash, msg.r.nodes);
+                } else {
+                    console.warn('getPeers: no peers or nodes found:', msg);
+                }
+            });
+            // This will trigger the onPeers callback in the DHT
+            console.log('Sent get_peers for room:', currentRoomInfoHash);
+            dht.onPeers = (peers) => {
+                console.log('Discovered peers:', currentRoomInfoHash, peers);
+                // You can handle discovered peers here (e.g., relay offers)
+            };
+        } catch (e) {
+            console.warn('getPeers error:', e);
+        }
+    }
 
     // Add handlers for disconnect/error/close
     if (dc) {
@@ -130,7 +193,7 @@ let pendingOfferBundle = null;
 
 function updateNodeInfo() {
     if (!dht) return;
-    let nodeIdStr = toHex(dht.nodeId);
+    let nodeIdStr = dht.nodeId;
     nodeIdDiv.textContent = 'DHT nodeId: ' + nodeIdStr;
     let info = '';
     info += 'Peers in Routing Table: ' + (dht.routingTable && dht.routingTable.size ? dht.routingTable.size : (dht.routingTable && dht.routingTable.count ? dht.routingTable.count() : 'n/a')) + '\n';
@@ -153,12 +216,12 @@ function updatePeerList() {
     } else {
         peerListDiv.innerHTML = '<b>Peers:</b><br>' +
             Array.from(peerStates.entries()).map(([id, state]) =>
-                `<span style="font-family:monospace">${toHex(id)}</span> <span style="color:${state === 'connected' ? 'green' : (state === 'connecting' ? 'orange' : 'red')}">[${state}]</span>`
+                `<span style="font-family:monospace">${id}</span> <span style="color:${state === 'connected' ? 'green' : (state === 'connecting' ? 'orange' : 'red')}">[${state}]</span>`
             ).join('<br>');
     }
     // Hide #connect if at least one peer is connected, show otherwise
     if (connectDiv) {
-        if (connectedCount > 0) {
+        if (connectedCount > 2) {
             connectDiv.style.display = 'none';
         } else {
             connectDiv.style.display = '';
@@ -170,7 +233,7 @@ function updatePeerList() {
 // Listen for WebRTC connection state changes (all states)
 function handleConnectionStateChange(nodeId, state) {
     // Patch: ensure nodeId is always a string for display
-    let displayId = toHex(nodeId);
+    let displayId = nodeId;
 
     // If the state is 'connected', treat as a DataChannel open event for UI
     if (state === 'connected') {
@@ -221,6 +284,10 @@ createOfferBtn.onclick = async () => {
 };
 
 acceptOfferBtn.onclick = async () => {
+    // simulate a click of the join room button
+    if (!currentRoomInfoHash) {
+        joinRoomBtn.click();
+    }
     const input = peerSignalIn.value.trim();
     if (!input) {
         peerConnectStatus.textContent = 'Paste an offer or answer.';
@@ -254,30 +321,9 @@ acceptOfferBtn.onclick = async () => {
     }
 };
 
-// Display DHT node info
-function toHex(arr) {
-    if (!arr) return '';
-    if (typeof arr === 'string') return arr;
-    if (arr instanceof Uint8Array || Array.isArray(arr)) {
-        return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
-    }
-    // Handle objects with only numeric keys (array-like)
-    if (typeof arr === 'object' && arr !== null) {
-        // Check if all keys are numeric and values are numbers
-        const keys = Object.keys(arr);
-        if (keys.length && keys.every(k => !isNaN(k)) && keys.every(k => typeof arr[k] === 'number')) {
-            // Convert to array in key order
-            const ordered = keys.map(k => arr[k]);
-            return ordered.map(b => b.toString(16).padStart(2, '0')).join('');
-        }
-    }
-    if (arr && arr.toString) return arr.toString('hex');
-    return String(arr);
-}
-
 if (dht) {
     // NodeId
-    let nodeIdStr = toHex(dht.nodeId);
+    let nodeIdStr = dht.nodeId;
     nodeIdDiv.textContent = 'DHT nodeId: ' + nodeIdStr;
 
     // More node info
@@ -297,7 +343,7 @@ const chatSendBtn = document.getElementById('chatSendBtn');
 const typingStates = new Map(); // nodeId -> { text, timeout }
 
 function setOwnTypingState(text) {
-    const from = toHex(dht.nodeId);
+    const from = dht.nodeId;
     clearOwnTypingState();
     if (text && text.length > 0) {
         const timeout = setTimeout(() => {
@@ -310,7 +356,7 @@ function setOwnTypingState(text) {
 }
 
 function clearOwnTypingState() {
-    const from = toHex(dht.nodeId);
+    const from = dht.nodeId;
     if (typingStates.has(from) && typingStates.get(from).timeout) {
         clearTimeout(typingStates.get(from).timeout);
     }
@@ -330,7 +376,7 @@ function appendChatMessage(msg, isSelf = false) {
 function broadcastChatMessage(text) {
     if (!text.trim()) return;
     if (dht && dht.webrtc) {
-        dht.webrtc.broadcast({ type: 'chat', text, from: toHex(dht.nodeId) });
+        dht.webrtc.broadcast({ type: 'chat', text, from: dht.nodeId });
     }
     appendChatMessage('me: ' + text, true);
     broadcastTyping('');
@@ -339,7 +385,7 @@ function broadcastChatMessage(text) {
 
 function broadcastTyping(text) {
     if (dht && dht.webrtc) {
-        dht.webrtc.broadcast({ type: 'typing', text, from: toHex(dht.nodeId) });
+        dht.webrtc.broadcast({ type: 'typing', text, from: dht.nodeId });
     }
 }
 
@@ -388,7 +434,7 @@ if (dht && dht.webrtc) {
                 try {
                     const msg = JSON.parse(event.data);
                     if (msg && msg.type === 'chat' && msg.text) {
-                        const from = msg.from || toHex(nodeId);
+                        const from = msg.from || nodeId;
                         appendChatMessage(from + ': ' + msg.text, false);
                         // Remove typing preview for this user
                         if (typingStates.has(from) && typingStates.get(from).timeout) {
@@ -397,7 +443,7 @@ if (dht && dht.webrtc) {
                         typingStates.delete(from);
                         updateTypingPreviews();
                     } else if (msg && msg.type === 'typing') {
-                        const from = msg.from || toHex(nodeId);
+                        const from = msg.from || nodeId;
                         if (msg.text && msg.text.length > 0) {
                             // Set typing state and reset 30s timeout
                             if (typingStates.has(from) && typingStates.get(from).timeout) {
@@ -421,7 +467,7 @@ if (dht && dht.webrtc) {
             });
             // Remove typing preview if peer disconnects
             dc.addEventListener('close', () => {
-                const from = toHex(nodeId);
+                const from = nodeId;
                 if (typingStates.has(from) && typingStates.get(from).timeout) {
                     clearTimeout(typingStates.get(from).timeout);
                 }

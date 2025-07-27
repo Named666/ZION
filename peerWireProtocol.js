@@ -97,7 +97,7 @@ export class PeerWireProtocol {
     constructor(infoHash, peerId, sendFunc, reserved) {
         // Always use full 33-byte infoHash/peerId
         this.infoHash = infoHash;
-        this.peerId = peerId;
+        this.peerId = fromHex(peerId);
         this.send = sendFunc;
         this.buffer = new Uint8Array(0);
         this.choked = true;

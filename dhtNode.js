@@ -185,16 +185,20 @@ export class DHT extends EventEmitter {
                 return;
             }
             if (isKRPC) {
+                console.log('[WebRTC] Received KRPC message:', msg);
                 this.handleKRPC(nodeId, msg);
             } else {
-                // console.warn('[WebRTC] Received non-PWP message:', msg);
+                console.warn('[WebRTC] Received non-PWP message:', data);
+                this.handleKRPC(nodeId, data);
             }
         };
         // Only send handshake when channel is open
         if (dc.readyState === 'open') {
             peerPWP.sendHandshake();
         } else {
+            const current_open = dc.onopen;
             dc.onopen = () => {
+                if (current_open) current_open();
                 peerPWP.sendHandshake();
             };
         }
@@ -682,6 +686,7 @@ export class DHT extends EventEmitter {
     _deriveNodeId(privateKey) {
         const publicKey = this._derivePublicKey(privateKey);
         console.log("Derived Public Key:", publicKey);
-        return publicKey.slice(0, 33);
+        // Ensure nodeId is a Uint8Array (33 bytes)
+        return toHex(publicKey.slice(0, 33));
     }
 }

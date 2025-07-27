@@ -194,3 +194,42 @@ export class EventEmitter {
         return this;
     }
 }
+
+// Display DHT node info
+export function toHex(arr) {
+    if (!arr) return '';
+    if (typeof arr === 'string') return arr;
+    if (arr instanceof Uint8Array || Array.isArray(arr)) {
+        return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    // Handle objects with only numeric keys (array-like)
+    if (typeof arr === 'object' && arr !== null) {
+        // Check if all keys are numeric and values are numbers
+        const keys = Object.keys(arr);
+        if (keys.length && keys.every(k => !isNaN(k)) && keys.every(k => typeof arr[k] === 'number')) {
+            // Convert to array in key order
+            const ordered = keys.map(k => arr[k]);
+            return ordered.map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+    }
+    if (arr && arr.toString) return arr.toString('hex');
+    return String(arr);
+}
+
+export function fromHex(hex) {
+    if (!hex) return new Uint8Array();
+    if (typeof hex === 'string') {
+        if (/^[0-9a-fA-F]+$/.test(hex)) {
+            // Valid hex string
+            const arr = new Uint8Array(hex.length / 2);
+            for (let i = 0; i < hex.length; i += 2) {
+                arr[i / 2] = parseInt(hex.slice(i, i + 2), 16);
+            }
+            return arr;
+        } else {
+            throw new Error('Invalid hex string');
+        }
+    }
+    if (hex instanceof Uint8Array || Array.isArray(hex)) return new Uint8Array(hex);
+    throw new Error('Unsupported type for fromHex');
+}
