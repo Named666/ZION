@@ -1,0 +1,196 @@
+// utils.js
+
+export function toBase64Url(str) {
+    return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function fromBase64Url(str) {
+    str = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (str.length % 4) str += '=';
+    return atob(str);
+}
+
+export function toBuffer(val) {
+    if (typeof val === "string") {
+        if (/^[0-9a-fA-F]+$/.test(val) && val.length % 2 === 0) {
+            // hex
+            return Uint8Array.from(val.match(/.{1,2}/g).map(x => parseInt(x, 16)));
+        } else if (/^[A-Za-z0-9\-_]+$/.test(val)) {
+            // base64url
+            return Uint8Array.from(atob(val.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+        } else {
+            // utf-8
+            return Uint8Array.from(val.split('').map(c => c.charCodeAt(0)));
+        }
+    }
+    return val;
+}
+
+// secp256k1 curve order as BigInt
+const SECP256K1_ORDER = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
+
+export function chordDistance(a, b) {
+    const bufA = (a instanceof Uint8Array) ? a : toBuffer(a);
+    const bufB = (b instanceof Uint8Array) ? b : toBuffer(b);
+    // Pad to 32 bytes
+    const arrA = new Uint8Array(32);
+    const arrB = new Uint8Array(32);
+    arrA.set(bufA, 32 - bufA.length);
+    arrB.set(bufB, 32 - bufB.length);
+    // Convert to BigInt
+    let bigA = BigInt(0);
+    let bigB = BigInt(0);
+    for (let i = 0; i < 32; i++) {
+        bigA = (bigA << BigInt(8)) + BigInt(arrA[i]);
+        bigB = (bigB << BigInt(8)) + BigInt(arrB[i]);
+    }
+    // Distance in the field
+    let dist = (bigA >= bigB) ? (bigA - bigB) : (SECP256K1_ORDER - (bigB - bigA));
+    return dist;
+}
+
+// Helper: full bdecode (for .torrent metadata, supports nested dicts, lists, ints, and byte strings)
+export function bdecode(buf) {
+  let i = 0;
+  const textDecoder = new TextDecoder();
+  function parse() {
+    if (buf[i] === 0x64) { // 'd'
+      i++;
+      const obj = {};
+      while (buf[i] !== 0x65) {
+        const key = parse();
+        obj[key] = parse();
+      }
+      i++;
+      return obj;
+    } else if (buf[i] === 0x6C) { // 'l'
+      i++;
+      const arr = [];
+      while (buf[i] !== 0x65) arr.push(parse());
+      i++;
+      return arr;
+    } else if (buf[i] === 0x69) { // 'i'
+      i++;
+      let end = buf.indexOf(0x65, i);
+      if (end === -1) throw new Error('bdecode: unterminated int at ' + i);
+      const num = parseInt(textDecoder.decode(buf.slice(i, end)), 10);
+      i = end + 1;
+      return num;
+    } else if (buf[i] >= 0x30 && buf[i] <= 0x39) { // '0'-'9'
+      let colon = buf.indexOf(0x3A, i);
+      if (colon === -1) throw new Error('bdecode: unterminated string length at ' + i);
+      const len = parseInt(textDecoder.decode(buf.slice(i, colon)), 10);
+      i = colon + 1;
+      const strBytes = buf.slice(i, i + len);
+      i += len;
+      // Try to decode as UTF-8, fallback to bytes if not valid
+      try {
+        return textDecoder.decode(strBytes);
+      } catch {
+        return strBytes;
+      }
+    }
+    throw new Error('bdecode: unknown type at ' + i);
+  }
+  const result = parse();
+  if (i !== buf.length) throw new Error('bdecode: trailing data at ' + i);
+  return result;
+}
+
+export function bencode(data) {
+  if (typeof data === 'number') {
+    if (!Number.isInteger(data)) throw new Error('Bencode only supports integers');
+    if (!Number.isFinite(data)) throw new Error('Bencode does not support Infinity or NaN');
+    return new TextEncoder().encode(`i${data}e`);
+  }
+  if (typeof data === 'string') {
+    const str = new TextEncoder().encode(data);
+    return concatUint8Arrays([
+      new TextEncoder().encode(`${str.length}:`),
+      str
+    ]);
+  }
+  if (data instanceof Uint8Array) {
+    return concatUint8Arrays([
+      new TextEncoder().encode(`${data.length}:`),
+      data
+    ]);
+  }
+  if (Array.isArray(data)) {
+    const items = data.map(bencode);
+    return concatUint8Arrays([
+      new TextEncoder().encode('l'),
+      ...items,
+      new TextEncoder().encode('e')
+    ]);
+  }
+  if (typeof data === 'object' && data !== null) {
+    // Sort keys by their UTF-8 byte encoding
+    const keys = Object.keys(data).sort((a, b) => {
+      const aBytes = new TextEncoder().encode(a);
+      const bBytes = new TextEncoder().encode(b);
+      for (let i = 0; i < Math.min(aBytes.length, bBytes.length); i++) {
+        if (aBytes[i] !== bBytes[i]) return aBytes[i] - bBytes[i];
+      }
+      return aBytes.length - bBytes.length;
+    });
+    const items = [];
+    for (const k of keys) {
+      items.push(bencode(k));
+      items.push(bencode(data[k]));
+    }
+    return concatUint8Arrays([
+      new TextEncoder().encode('d'),
+      ...items,
+      new TextEncoder().encode('e')
+    ]);
+  }
+  if (data === null || data === undefined) {
+    throw new Error('Bencode does not support null or undefined');
+  }
+  throw new Error('Unsupported type in bencode');
+}
+
+// Helper to concatenate Uint8Arrays
+function concatUint8Arrays(arrays) {
+  const total = arrays.reduce((sum, arr) => sum + arr.length, 0);
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const arr of arrays) {
+    result.set(arr, offset);
+    offset += arr.length;
+  }
+  return result;
+}
+
+// Minimal custom EventEmitter
+export class EventEmitter {
+    constructor() {
+        this._events = {};
+    }
+    on(event, listener) {
+        if (!this._events[event]) this._events[event] = [];
+        this._events[event].push(listener);
+        return this;
+    }
+    off(event, listener) {
+        if (!this._events[event]) return this;
+        this._events[event] = this._events[event].filter(l => l !== listener);
+        return this;
+    }
+    emit(event, ...args) {
+        if (!this._events[event]) return false;
+        for (const listener of this._events[event]) {
+            try { listener(...args); } catch (e) { setTimeout(() => { throw e; }); }
+        }
+        return true;
+    }
+    once(event, listener) {
+        const wrapper = (...args) => {
+            this.off(event, wrapper);
+            listener(...args);
+        };
+        this.on(event, wrapper);
+        return this;
+    }
+}

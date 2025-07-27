@@ -1,0 +1,114 @@
+// Minimal B‑encode serializer
+// Full B‑encode serializer (returns Uint8Array)
+import { bencode } from './utils.js';
+
+// join async iterators
+async function* join (streams) {
+  for (let it of streams) {
+    for await (const chunk of it) yield chunk;
+  }
+}
+
+// compute SHA‑256 for each piece
+async function sha256(buf) {
+  const hash = await crypto.subtle.digest('SHA-256', buf);
+  return new Uint8Array(hash);
+}
+
+// chunk and hash
+async function buildPieces(files, pieceLength, onProgress) {
+  let total = files.reduce((sum,f)=>sum+f.size, 0);
+  let soFar=0, pieceBuffers = [], buffer=[];
+  let rem = 0;
+  for (const file of files) {
+    const reader = file.stream()[Symbol.asyncIterator]();
+    while (true) {
+      const { value, done } = await reader.next();
+      if (done) break;
+      buffer.push(value);
+      rem += value.length;
+      while (rem >= pieceLength) {
+        const toHash = new Uint8Array(pieceLength);
+        let offset=0;
+        while (offset < pieceLength) {
+          const chunk = buffer[0];
+          const take = Math.min(chunk.length, pieceLength-offset);
+          toHash.set(chunk.subarray(0,take), offset);
+          if (take < chunk.length) buffer[0] = chunk.subarray(take);
+          else buffer.shift();
+          offset += take;
+        }
+        const hash = await sha256(toHash);
+        pieceBuffers.push(hash);
+        rem -= pieceLength;
+      }
+      soFar += value.length;
+      onProgress && onProgress(soFar, total);
+    }
+  }
+  if (rem > 0) {
+    const leftover = new Uint8Array(rem);
+    let off=0;
+    for (const chunk of buffer) {
+      leftover.set(chunk, off);
+      off += chunk.length;
+    }
+    const h = await sha256(leftover);
+    pieceBuffers.push(h);
+  }
+  return { pieces: pieceBuffers, length: total };
+}
+
+// main create-torrent
+async function createTorrent(files, opts = {}, onProgress) {
+  opts = {...opts};
+  const name = opts.name || (files.length === 1 ? files[0].name : `File - ${Date.now()}`);
+  const info = {};
+  info.name = name;
+  if (opts.private) info.private = 1;
+  if (files.length === 1) info.length = files[0].size;
+  else info.files = files.map(f => ({ length: f.size, path: [f.webkitRelativePath || f.name] }));
+  const totalSize = files.reduce((a,f)=>a+f.size,0);
+  // Set a default piece length of 1 MiB
+  const DEFAULT_PIECE_LENGTH = 1 << 20; // 1 MiB
+  const pieceLength = opts.pieceLength ||
+    Math.min(DEFAULT_PIECE_LENGTH, opts.maxPieceLength || (4<<20));
+  info['piece length'] = pieceLength;
+
+  const { pieces } = await buildPieces(files, pieceLength, onProgress);
+  info.pieces = pieces.reduce((acc, h) => acc + String.fromCharCode(...h), '');
+
+  const meta = {
+    info,
+    'creation date': opts.creationDate ? Math.floor(opts.creationDate/1000) : Math.floor(Date.now()/1000),
+    'created by': opts.createdBy || 'Anonymous',
+    encoding: 'UTF-8'
+  };
+  if (opts.comment) meta.comment = opts.comment;
+  if (opts.trackers) {
+    meta.announce = opts.trackers[0][0];
+    meta['trackers'] = opts.trackers;
+  }
+
+  const be = bencode(meta);
+  const beBuf = new TextEncoder().encode(be);
+  const infoHashBuf = await sha256(
+    new TextEncoder().encode(bencode(info))
+  );
+  // Add 1-byte prefix for type designation (e.g., 0x00 for default)
+  const prefix = opts.infoHashPrefix !== undefined ? opts.infoHashPrefix : 0x00;
+  const paddedInfoHashBuf = new Uint8Array(1 + infoHashBuf.length);
+  paddedInfoHashBuf[0] = prefix;
+  paddedInfoHashBuf.set(infoHashBuf, 1);
+  const infoHash = Array.from(paddedInfoHashBuf).map(b=>b.toString(16).padStart(2,'0')).join('');
+  // Build magnet link with trackers (&tr=)
+  let magnet = `magnet:?xt=urn:btih:${infoHash}&dn=${encodeURIComponent(name)}`;
+  let trackers = [];
+  if (opts.trackers && Array.isArray(opts.trackers)) {
+    trackers = opts.trackers.flat();
+    for (const tr of trackers) {
+      magnet += `&tr=${encodeURIComponent(tr)}`;
+    }
+  }
+  return { torrent: beBuf, infoHash, magnet, trackers };
+}

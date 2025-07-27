@@ -1,0 +1,230 @@
+// webrtc.js
+import { toBase64Url, fromBase64Url } from './utils.js';
+
+export class WebRTCManager {
+    constructor(nodeId, onDataChannel, onConnectionStateChange) {
+        this.nodeId = nodeId;
+        this.activeConnections = new Map(); // nodeId => RTCPeerConnection
+        this.dataChannels = new Map();     // nodeId => RTCDataChannel
+        this.onDataChannel = onDataChannel;
+        this.onConnectionStateChange = onConnectionStateChange;
+    }
+
+    async createOfferBundle(publicKey) {
+        const pc = new RTCPeerConnection({ iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' }
+        ] });
+        const dc = pc.createDataChannel("zion");
+        // The offer is for a remote peer, but we don't know their nodeId yet. Use a temp key until answer is received.
+        // We'll store under a special key and re-map later if needed.
+        const tempKey = '__pending_offer__';
+        this._setupConnectionEvents(tempKey, pc, dc);
+        const candidates = [];
+        pc.onicecandidate = (event) => {
+            if (event.candidate) candidates.push(event.candidate);
+        };
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await this._waitForIce(pc);
+        this._storeConnection(tempKey, pc, dc);
+        return {
+            id: this.nodeId,
+            pubkey: publicKey,
+            signal: toBase64Url(JSON.stringify(pc.localDescription)),
+            candidates: candidates.map(c => c.toJSON())
+        };
+    }
+
+    async receiveAnswer(fromNodeId, answerBundle) {
+        console.log('[WebRTC] receiveAnswer called for peer', fromNodeId, answerBundle);
+        let signal, candidates;
+        if (typeof answerBundle === 'string') {
+            // Backward compatibility: just the signal
+            signal = answerBundle;
+            candidates = [];
+        } else {
+            signal = answerBundle.signal;
+            candidates = answerBundle.candidates || [];
+        }
+        // The offer was stored under a temp key; re-map to fromNodeId now
+        let pc = this.activeConnections.get(fromNodeId);
+        if (!pc) {
+            pc = this.activeConnections.get('__pending_offer__');
+            pc.nodeId = fromNodeId; // Set the real nodeId on the connection
+            if (pc) {
+                console.log('[WebRTC] Remapping __pending_offer__ to', fromNodeId);
+                this.activeConnections.delete('__pending_offer__');
+                this.activeConnections.set(fromNodeId, pc);
+                // Also re-map dataChannel if present
+                const dc = this.dataChannels.get('__pending_offer__');
+                if (dc) {
+                    this.dataChannels.delete('__pending_offer__');
+                    this.dataChannels.set(fromNodeId, dc);
+                    // Patch: set nodeId property on dataChannel for UI
+                    dc.nodeId = fromNodeId;
+                    // Remove any previous onopen handler to avoid firing with __pending_offer__
+                    dc.onopen = null;
+                    // If the DataChannel is already open, trigger onDataChannel with the correct nodeId
+                    if (dc.readyState === 'open' && this.onDataChannel) {
+                        this.onDataChannel(fromNodeId, dc);
+                    } else if (this.onDataChannel) {
+                        // Set a new onopen handler for the real nodeId
+                        dc.onopen = () => this.onDataChannel(fromNodeId, dc);
+                    }
+                    this._setupConnectionEvents(fromNodeId, pc, dc);
+                }
+            }
+        }
+        if (!pc) {
+            console.error('[WebRTC] Connection not found for peer', fromNodeId);
+            throw new Error("Connection not found for peer " + fromNodeId);
+        }
+        let answerObj;
+        try {
+            answerObj = JSON.parse(fromBase64Url(signal));
+        } catch (e) {
+            console.error('[WebRTC] Failed to parse answer signal', signal, e);
+            throw e;
+        }
+        const answer = new RTCSessionDescription(answerObj);
+        try {
+            await pc.setRemoteDescription(answer);
+            console.log('[WebRTC] setRemoteDescription(answer) success for', fromNodeId);
+        } catch (e) {
+            console.error('[WebRTC] setRemoteDescription(answer) failed for', fromNodeId, e);
+            throw e;
+        }
+        // Add ICE candidates after remote description
+        for (const c of candidates) {
+            if (c && c.candidate) {
+                try {
+                    await pc.addIceCandidate(new RTCIceCandidate(c));
+                    console.log('[WebRTC] addIceCandidate success', c);
+                } catch (e) {
+                    console.warn('[WebRTC] addIceCandidate failed', c, e);
+                }
+            }
+        }
+        // Wait for connection state to become 'connected' or a failure state
+        return new Promise((resolve) => {
+            if (pc.connectionState === 'connected') {
+                console.log('[WebRTC] Connection already connected for', fromNodeId);
+                resolve(true);
+                return;
+            }
+            const onStateChange = () => {
+                console.log('[WebRTC] connectionStateChange', fromNodeId, pc.connectionState);
+                if (pc.connectionState === 'connected') {
+                    pc.removeEventListener('connectionstatechange', onStateChange);
+                    if (this.onConnectionStateChange) {
+                        if (pc.nodeId) {
+                            this.onConnectionStateChange(pc.nodeId, pc.connectionState);
+                        } else {
+                            this.onConnectionStateChange(fromNodeId, pc.connectionState);
+                            console.warn('[WebRTC] Connection established for', fromNodeId);
+                        }
+                    }
+                    resolve(true);
+                } else if (["disconnected","failed","closed"].includes(pc.connectionState)) {
+                    pc.removeEventListener('connectionstatechange', onStateChange);
+                    console.warn('[WebRTC] Connection failed/closed/disconnected for', pc.nodeId || fromNodeId, pc.connectionState);
+                    resolve(false);
+                }
+            };
+            pc.addEventListener('connectionstatechange', onStateChange);
+        });
+    }
+
+    async respondToOffer(offerBundle) {
+        const { id: fromNodeId, pubkey, signal, candidates: offerCandidates = [] } = offerBundle;
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        pc.ondatachannel = (event) => {
+            const dc = event.channel;
+            // Patch: set nodeId property on dataChannel for UI
+            dc.nodeId = fromNodeId;
+            this.dataChannels.set(fromNodeId, dc);
+            if (this.onDataChannel) this.onDataChannel(fromNodeId, dc);
+        };
+        this._setupConnectionEvents(fromNodeId, pc);
+        const answerCandidates = [];
+        pc.onicecandidate = (event) => {
+            if (event.candidate) answerCandidates.push(event.candidate);
+        };
+        const offer = new RTCSessionDescription(JSON.parse(fromBase64Url(signal)));
+        await pc.setRemoteDescription(offer);
+        // Add offerer's ICE candidates after remote description
+        for (const c of offerCandidates) {
+            if (c && c.candidate) {
+                try {
+                    await pc.addIceCandidate(new RTCIceCandidate(c));
+                } catch (e) {
+                    // Ignore errors for end-of-candidates
+                }
+            }
+        }
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await this._waitForIce(pc);
+        this._storeConnection(fromNodeId, pc);
+        return {
+            id: this.nodeId,
+            signal: toBase64Url(JSON.stringify(pc.localDescription)),
+            candidates: answerCandidates.map(c => c.toJSON())
+        };
+    }
+
+    sendMessage(toNodeId, message) {
+        const dc = this.dataChannels.get(toNodeId);
+        if (dc && dc.readyState === "open") {
+            dc.send(JSON.stringify(message));
+        }
+    }
+
+    broadcast(message) {
+        for (const [id, dc] of this.dataChannels.entries()) {
+            if (dc.readyState === "open") {
+                dc.send(JSON.stringify(message));
+            }
+        }
+    }
+
+    _storeConnection(nodeId, pc, dc = null) {
+        this.activeConnections.set(nodeId, pc);
+        if (dc) this.dataChannels.set(nodeId, dc);
+    }
+
+    _setupConnectionEvents(nodeId, pc, dc = null) {
+        pc.onconnectionstatechange = () => {
+            if (["disconnected", "failed", "closed"].includes(pc.connectionState)) {
+                console.warn('[WebRTC] Connection state change:', pc.nodeId || nodeId, pc.connectionState);
+                this.activeConnections.delete(nodeId);
+                this.dataChannels.delete(nodeId);
+                if (this.onConnectionStateChange) this.onConnectionStateChange(nodeId, pc.connectionState);
+            }
+        };
+        if (dc && this.onDataChannel) {
+            if (dc.readyState === 'open') {
+                // If already open, call immediately
+                this.onDataChannel(nodeId, dc);
+            } else {
+                // Only set onopen handler if not already open
+                dc.onopen = () => {
+                    // Prevent double-calling
+                    if (!dc._onDataChannelCalled) {
+                        dc._onDataChannelCalled = true;
+                        this.onDataChannel(nodeId, dc);
+                    }
+                };
+            }
+        }
+    }
+
+    _waitForIce(pc) {
+        return new Promise(resolve => {
+            if (pc.iceGatheringState === "complete") return resolve();
+            pc.onicegatheringstatechange = () => {
+                if (pc.iceGatheringState === "complete") resolve();
+            };
+        });
+    }
+}

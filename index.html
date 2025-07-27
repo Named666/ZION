@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>DHT Video Stream Example</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; background: #f9f9f9; }
+        #container { max-width: 700px; margin: auto; background: #fff; padding: 30px; border-radius: 10px; box-shadow: 0 2px 12px #0001; }
+        video { width: 100%; max-width: 640px; margin-top: 20px; border-radius: 8px; background: #222; }
+        input[type="text"] { width: 80%; padding: 8px; font-size: 1em; }
+        button { padding: 8px 16px; font-size: 1em; margin-left: 8px; }
+        #status { margin-top: 15px; color: #555; }
+    </style>
+</head>
+<body>
+<div id="container">
+    <div id="peerList" style="margin-top:18px;color:#444;font-size:0.97em;"></div>
+
+    <hr style="margin:24px 0 12px 0;">
+    <h3>Manual Peer Connect (WebRTC)</h3>
+    <div style="margin-bottom:8px;">
+        <button id="createOfferBtn">Create Offer</button>
+        <button id="acceptOfferBtn">Accept Offer</button>
+    </div>
+    <textarea id="peerSignalIn" placeholder="Paste offer/answer here..." style="width:100%;height:60px;"></textarea>
+    <div style="margin:6px 0;">
+        <button id="submitSignalBtn">Submit</button>
+    </div>
+    <textarea id="peerSignalOut" placeholder="Your offer/answer will appear here..." style="width:100%;height:60px;" readonly></textarea>
+    <div id="peerConnectStatus" style="color:#888;font-size:0.95em;margin-top:4px;"></div>
+
+    <hr style="margin:24px 0 12px 0;">
+
+    <h2>Stream Video from Magnet Link (DHT/WebRTC)</h2>
+    <input type="text" id="magnetInput" placeholder="Paste magnet link here...">
+    <button id="streamBtn">Stream</button>
+    <div id="status"></div>
+    <div id="nodeId" style="margin-top:10px;color:#888;font-size:0.95em;"></div>
+    <div id="nodeInfo" style="margin-top:6px;color:#666;font-size:0.93em;white-space:pre-wrap;"></div>
+
+    <div id="videoContainer"></div>
+</div>
+
+<!--
+    You must include dhtNode.js and its dependencies (routingTable.js, webrtc.js, utils.js, krpc.js, and TorrentStreamer) in your project.
+    For this example, we assume all scripts are available in the same directory or properly imported.
+-->
+<script type="module">
+import { DHT, TorrentStreamer } from './index.js';
+// Import noble-secp256k1 if needed for DHT
+// You must ensure TorrentStreamer is available globally, e.g. via <script> or import
+// Example: window.TorrentStreamer = ...
+
+// Demo: create DHT node, pass connection state callback
+const dht = new DHT(null, null, handleConnectionStateChange);
+// Patch the WebRTCManager's onDataChannel to also update the peer list
+if (dht && dht.webrtc) {
+    const origOnDataChannel = dht.webrtc.onDataChannel;
+    dht.webrtc.onDataChannel = (nodeId, dc) => {
+        if (origOnDataChannel) origOnDataChannel(nodeId, dc);
+        // Always register the open event handler
+        if (dc) {
+            dc.onopen = () => handleDataChannelOpen(nodeId, dc);
+            // If already open, call immediately
+            if (dc.readyState === 'open') {
+                handleDataChannelOpen(nodeId, dc);
+            }
+        }
+    };
+}
+
+const status = document.getElementById('status');
+const videoContainer = document.getElementById('videoContainer');
+const streamBtn = document.getElementById('streamBtn');
+const magnetInput = document.getElementById('magnetInput');
+const nodeIdDiv = document.getElementById('nodeId');
+const nodeInfoDiv = document.getElementById('nodeInfo');
+// Manual peer connect UI
+const createOfferBtn = document.getElementById('createOfferBtn');
+const acceptOfferBtn = document.getElementById('acceptOfferBtn');
+// Also update peer list when a DataChannel is opened
+function handleDataChannelOpen(nodeId, dc) {
+    // Always display nodeId as a string from bytes
+    const displayId = toHex(nodeId);
+    // If pending, replace the pending entry with the real nodeId
+    if (peerStates.has(displayId)) {
+        // If already connected, do nothing
+        if (peerStates.get(displayId) === 'connected') return;
+    }
+    if (peerStates.has('__pending_offer__')) {
+        peerStates.delete('__pending_offer__');
+        updatePeerList();
+    }
+    peerStates.set(displayId, 'connected');
+    updatePeerList();
+    status.textContent = `Peer ${displayId}: connected (DataChannel open)`;
+    // Debug log
+    console.log('Peer', displayId, 'DataChannel open');
+    console.log(dc);
+
+    // Add handlers for disconnect/error/close
+    if (dc) {
+        dc.onclose = () => {
+            peerStates.set(displayId, 'disconnected');
+            updatePeerList();
+            status.textContent = `Peer ${displayId}: DataChannel closed`;
+            console.log('Peer', displayId, 'DataChannel closed');
+            setTimeout(() => {
+                peerStates.delete(displayId);
+                updatePeerList();
+            }, 2000);
+        };
+        dc.onerror = (e) => {
+            peerStates.set(displayId, 'error');
+            updatePeerList();
+            status.textContent = `Peer ${displayId}: DataChannel error`;
+            console.log('Peer', displayId, 'DataChannel error', e);
+        };
+    }
+}
+const peerSignalIn = document.getElementById('peerSignalIn');
+const peerSignalOut = document.getElementById('peerSignalOut');
+const submitSignalBtn = document.getElementById('submitSignalBtn');
+const peerConnectStatus = document.getElementById('peerConnectStatus');
+
+// Manual WebRTC peer connect logic
+let pendingOfferBundle = null;
+
+// --- Peer List Management ---
+const peerListDiv = document.getElementById('peerList');
+// Track all peers and their states
+const peerStates = new Map();
+
+function updatePeerList() {
+    if (peerStates.size === 0) {
+        peerListDiv.textContent = 'No peers.';
+    } else {
+        peerListDiv.innerHTML = '<b>Peers:</b><br>' +
+            Array.from(peerStates.entries()).map(([id, state]) =>
+                `<span style="font-family:monospace">${toHex(id)}</span> <span style="color:${state === 'connected' ? 'green' : (state === 'connecting' ? 'orange' : 'red')}">[${state}]</span>`
+            ).join('<br>');
+    }
+}
+
+// Listen for WebRTC connection state changes (all states)
+function handleConnectionStateChange(nodeId, state) {
+    // Patch: ensure nodeId is always a string for display
+    let displayId = toHex(nodeId);
+
+    // If the state is 'connected', treat as a DataChannel open event for UI
+    if (state === 'connected') {
+        // If pending, replace the pending entry with the real nodeId
+        if (peerStates.has('__pending_offer__')) {
+            peerStates.delete('__pending_offer__');
+        }
+        peerStates.set(displayId, 'connected');
+        console.log('Peer', displayId, 'DataChannel open');
+        updatePeerList();
+    } else {
+        peerStates.set(displayId, state);
+        updatePeerList();
+    }
+    status.textContent = `Peer ${displayId}: ${state}`;
+    // Debug log
+    console.log('Peer', displayId, 'state:', state);
+    // Remove from map if closed/failed/disconnected
+    if (["disconnected","failed","closed"].includes(state)) {
+        peerStates.delete(displayId);
+        updatePeerList();
+    }
+}
+
+// No need to override dht.webrtc.onConnectionStateChange, it's set in the DHT constructor
+
+// Initial peer list
+updatePeerList();
+
+
+createOfferBtn.onclick = async () => {
+    peerConnectStatus.textContent = 'Creating offer...';
+    // Show pending entry in peer list
+    peerStates.set('__pending_offer__', 'pending');
+    updatePeerList();
+    try {
+        const offerBundle = await dht.createOfferBundle();
+        pendingOfferBundle = offerBundle;
+        peerSignalOut.value = JSON.stringify(offerBundle);
+        peerConnectStatus.textContent = 'Share this offer with your peer.';
+    } catch (e) {
+        peerConnectStatus.textContent = 'Error creating offer: ' + e.message;
+        // Remove pending if error
+        peerStates.delete('__pending_offer__');
+        updatePeerList();
+    }
+};
+
+acceptOfferBtn.onclick = async () => {
+    const input = peerSignalIn.value.trim();
+    if (!input) {
+        peerConnectStatus.textContent = 'Paste an offer or answer.';
+        return;
+    }
+    // Show pending entry in peer list
+    peerStates.set('__pending_offer__', 'pending');
+    updatePeerList();
+    try {
+        const bundle = JSON.parse(input);
+        if (bundle.pubkey && bundle.signal) {
+            // This is an offer, respond to it
+            peerConnectStatus.textContent = 'Responding to offer...';
+            const answerBundle = await dht.respondToOffer(bundle);
+            peerSignalOut.value = JSON.stringify(answerBundle);
+            peerConnectStatus.textContent = 'Send this answer back to your peer.';
+        } else if (bundle.signal) {
+            console.log('Received answer bundle:', bundle);
+            // This is an answer, complete connection
+            peerConnectStatus.textContent = 'Completing connection...';
+            await dht.receiveAnswer(bundle.id, bundle);
+        } else {
+            peerConnectStatus.textContent = 'Invalid bundle.';
+        }
+    } catch (e) {
+        peerConnectStatus.textContent = 'Error: ' + e.message;
+        // Remove pending if error
+        peerStates.delete('__pending_offer__');
+        updatePeerList();
+    }
+};
+
+// Display DHT node info
+function toHex(arr) {
+    if (!arr) return '';
+    if (typeof arr === 'string') return arr;
+    if (arr instanceof Uint8Array || Array.isArray(arr)) {
+        return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    // Handle objects with only numeric keys (array-like)
+    if (typeof arr === 'object' && arr !== null) {
+        // Check if all keys are numeric and values are numbers
+        const keys = Object.keys(arr);
+        if (keys.length && keys.every(k => !isNaN(k)) && keys.every(k => typeof arr[k] === 'number')) {
+            // Convert to array in key order
+            const ordered = keys.map(k => arr[k]);
+            return ordered.map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+    }
+    if (arr && arr.toString) return arr.toString('hex');
+    return String(arr);
+}
+
+if (dht) {
+    // NodeId
+    let nodeIdStr = toHex(dht.nodeId);
+    nodeIdDiv.textContent = 'DHT nodeId: ' + nodeIdStr;
+
+    // More node info
+    let info = '';
+    info += 'Public Key: ' + toHex(dht.publicKey) + '\n';
+    info += 'Private Key: ' + (dht.privateKey ? '[hidden, ' + (dht.privateKey.length || '?') + ' bytes]' : 'none') + '\n';
+    info += 'Tracker URL: ' + (dht.trackerUrl || 'none') + '\n';
+    info += 'Peers in Routing Table: ' + (dht.routingTable && dht.routingTable.size ? dht.routingTable.size : (dht.routingTable && dht.routingTable.count ? dht.routingTable.count() : 'n/a')) + '\n';
+    info += 'WebRTC DataChannels: ' + (dht.webrtc && dht.webrtc.dataChannels ? dht.webrtc.dataChannels.size : 'n/a') + '\n';
+    info += 'Torrents: ' + (dht.torrents ? dht.torrents.size : 'n/a') + '\n';
+    nodeInfoDiv.textContent = info;
+}
+
+// Listen for DHT events (optional, for demo)
+dht.on('metadata', (infoHash, meta, files, mimes) => {
+    status.textContent = 'Metadata received: ' + (files && files.length ? files.join(', ') : 'unknown');
+});
+dht.on('download', (pieceIndex, data, total) => {
+    status.textContent = `Downloading... Piece ${pieceIndex + 1} of ${total}`;
+});
+dht.on('done', (infoHash) => {
+    status.textContent = 'Download complete!';
+});
+dht.on('error', (err) => {
+    status.textContent = 'Error: ' + err.message;
+});
+
+streamBtn.onclick = () => {
+    const magnet = magnetInput.value.trim();
+    if (!magnet) {
+        status.textContent = 'Please enter a magnet link.';
+        return;
+    }
+    videoContainer.innerHTML = '';
+    status.textContent = 'Starting stream...';
+    // Attach video player to container
+    const video = dht.attachVideoPlayer(magnet, videoContainer, { controls: true, autoplay: true });
+    video.style.marginTop = '18spx';
+};
+</script>
+</body>
+</html>
