@@ -78,6 +78,7 @@ const nodeInfoDiv = document.getElementById('nodeInfo');
 // Manual peer connect UI
 const createOfferBtn = document.getElementById('createOfferBtn');
 const acceptOfferBtn = document.getElementById('acceptOfferBtn');
+
 // Also update peer list when a DataChannel is opened
 function handleDataChannelOpen(nodeId, dc) {
     // Always display nodeId as a string from bytes
@@ -85,7 +86,10 @@ function handleDataChannelOpen(nodeId, dc) {
     // If pending, replace the pending entry with the real nodeId
     if (peerStates.has(displayId)) {
         // If already connected, do nothing
-        if (peerStates.get(displayId) === 'connected') return;
+        if (peerStates.get(displayId) === 'connected') {
+            peerConnectStatus.textContent = `Peer ${displayId}: connected`;
+            return;
+        }
     }
     if (peerStates.has('__pending_offer__')) {
         peerStates.delete('__pending_offer__');
@@ -155,6 +159,7 @@ function handleConnectionStateChange(nodeId, state) {
         }
         peerStates.set(displayId, 'connected');
         console.log('Peer', displayId, 'DataChannel open');
+        peerConnectStatus.textContent = `Peer ${displayId}: connected`;
         updatePeerList();
     } else {
         peerStates.set(displayId, state);

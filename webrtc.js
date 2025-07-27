@@ -117,12 +117,7 @@ export class WebRTCManager {
                 if (pc.connectionState === 'connected') {
                     pc.removeEventListener('connectionstatechange', onStateChange);
                     if (this.onConnectionStateChange) {
-                        if (pc.nodeId) {
-                            this.onConnectionStateChange(pc.nodeId, pc.connectionState);
-                        } else {
-                            this.onConnectionStateChange(fromNodeId, pc.connectionState);
-                            console.warn('[WebRTC] Connection established for', fromNodeId);
-                        }
+                        this.onConnectionStateChange(fromNodeId, pc.connectionState);
                     }
                     resolve(true);
                 } else if (["disconnected","failed","closed"].includes(pc.connectionState)) {
@@ -216,6 +211,17 @@ export class WebRTCManager {
                     }
                 };
             }
+            dc.onclose = () => {
+                console.log('[WebRTC] DataChannel closed for', nodeId);
+                this.dataChannels.delete(nodeId);
+                if (this.onConnectionStateChange) this.onConnectionStateChange(nodeId, 'disconnected');
+            };
+            dc.onerror = (error) => {
+                console.error('[WebRTC] DataChannel error for', nodeId, error);
+                this.dataChannels.delete(nodeId);
+                if (this.onConnectionStateChange) this.onConnectionStateChange(nodeId, 'failed');
+            };
+            
         }
     }
 
