@@ -73,7 +73,7 @@ const wss = new WebSocketServer({ server });
 // Stats page WebSocket clients
 const statsClients = new Set();
 
-// Maps infoHash => Set of peer objects { id, ws, lastSeen }
+// Maps infoHash => Set of peer objects { id, ws, lastSeen, ip }
 const infoHashes = new Map();
 
 function now() { return Date.now(); }
@@ -109,7 +109,7 @@ wss.on('connection', (ws, req) => {
       // KRPC support: handle KRPC queries and responses
       // msg should have 'y' (type), 'q' (query), 'a' (args), 't' (transaction id), etc.
       // Find the sender peer
-      let senderInfo = { id: msg.a && msg.a.id, ws, lastSeen: now() };
+      let senderInfo = { id: msg.a && msg.a.id, ws, lastSeen: now(), ip: req.socket.remoteAddress };
       let fromNodeId = senderInfo ? senderInfo.id : undefined;
       // For queries, route to the correct peer(s) or handle locally
       if (msg.y === 'q') {
