@@ -13,11 +13,32 @@ export class KRPC {
     }
 
     sendKRPC(toNodeId, msg) {
-        this.dht.webrtc.sendMessage(toNodeId, msg);
+        if (!this.dht.trackerSocket || this.dht.trackerSocket.readyState !== WebSocket.OPEN) {
+            console.warn('[KRPC] Cannot send message, tracker socket not open');
+            if (toNodeId) {
+                this.dht.webrtc.sendMessage(toNodeId, msg);
+            } else {
+                this.dht.webrtc.broadcastMessage(msg);
+            }
+            return;
+        }
+
+        if (toNodeId) {
+            msg.a.id = toNodeId; // Include target node ID in the message
+        }
+
+        this.dht.trackerSocket.send(JSON.stringify(msg));
     }
 
     broadcastKRPC(msg) {
-        this.dht.webrtc.broadcastMessage(msg);
+        if (!this.dht.trackerSocket || this.dht.trackerSocket.readyState !== WebSocket.OPEN) {
+            console.warn('[KRPC] Cannot broadcast message, tracker socket not open');
+            this.dht.webrtc.broadcastMessage(msg);
+        }
+        this.dht.trackerSocket.send(JSON.stringify({
+            action: 'krpc',
+            msg: msg
+        }));
     }
 
     handleKRPC(fromNodeId, msg) {
@@ -31,7 +52,11 @@ export class KRPC {
             }
         }
         const m = msg;
-        if (!m || !m.y) return;
+        console.log('[KRPC] Received message:', m, 'from:', fromNodeId);
+        if (!m || !m.y) {
+            console.warn('[KRPC] Invalid message format:', m);
+            return;
+        }
         // Defensive: ignore messages from self
         if (fromNodeId === this.dht.nodeId) return;
         if (m.y === 'q') {
@@ -48,6 +73,9 @@ export class KRPC {
                 case 'announce_peer':
                     this._krpcAnnouncePeer(fromNodeId, m);
                     break;
+                case 'announce':
+                    this._krpcAnnounce(fromNodeId, m);
+                    break;
                 case 'offer_request':
                     this._krpcOfferRequest(fromNodeId, m);
                     break;
@@ -55,12 +83,13 @@ export class KRPC {
                     this._krpcRelayOffer(fromNodeId, m);
                     break;
                 case 'answer_request':
+                    console.log('[KRPC] Answer request from:', fromNodeId);
                     this._krpcAnswerRequest(fromNodeId, m);
                     break;
                 case 'relay_answer':
                     this._krpcRelayAnswer(fromNodeId, m);
                     break;
-                case 'relay_candidate':
+                case 'candidate':
                     this._krpcRelayCandidate(fromNodeId, m);
                     break;
                 default:
@@ -80,14 +109,14 @@ export class KRPC {
         // validate input, handle errors, retry if needed
         try {
             console.log('[KRPC] Offer request from:', fromNodeId);
-            const { info_hash, target } = msg.a || {};
-            if (!target) {
+            const { id, info_hash } = msg.a || {};
+            if (!id) {
                 console.warn('[KRPC] Offer request missing target:', msg);
                 return;
             }
             // Prevent duplicate offers to same peer in short time
             if (!this._recentOffers) this._recentOffers = new Map();
-            const key = `${fromNodeId}:${target}`;
+            const key = `${fromNodeId}:${id}`;
             const now = Date.now();
             if (this._recentOffers.has(key) && now - this._recentOffers.get(key) < 5000) {
                 console.log('[KRPC] Skipping duplicate offer request to', key);
@@ -96,11 +125,14 @@ export class KRPC {
             this._recentOffers.set(key, now);
             // Create an offer bundle
             const offer = await this.dht.createOfferBundle();
-            this.sendKRPC(fromNodeId, {
-                t: msg.t,
-                y: 'q',
-                q: 'relay_offer',
-                a: { target, offer }
+            this.krpcQuery(fromNodeId, 'relay_offer', {
+                id,
+                offer
+            }, (response) => {
+                if (response.error) {
+                    console.error('[KRPC] Failed to relay offer:', response.error);
+                }
+                console.log('[KRPC] Successfully relayed offer to:', fromNodeId);
             });
         } catch (e) {
             console.error('[KRPC] Error in _krpcOfferRequest:', e);
@@ -110,14 +142,14 @@ export class KRPC {
     async _krpcRelayOffer(fromNodeId, msg) {
         // validate, handle missing/duplicate, retry
         try {
-            const { target, offer } = msg.a || {};
-            if (!target || !offer) {
+            const { id, offer } = msg.a || {};
+            if (!id || !offer) {
                 console.warn('[KRPC] relay_offer missing target or offer:', msg);
                 return;
             }
             // Prevent duplicate relay to same peer in short time
             if (!this._recentRelays) this._recentRelays = new Map();
-            const key = `${fromNodeId}:${target}`;
+            const key = `${fromNodeId}:${id}`;
             const now = Date.now();
             if (this._recentRelays.has(key) && now - this._recentRelays.get(key) < 5000) {
                 console.log('[KRPC] Skipping duplicate relay_offer to', key);
@@ -125,11 +157,11 @@ export class KRPC {
             }
             this._recentRelays.set(key, now);
             // Forward to target peer if connected
-            await this.sendKRPC(target, {
+            await this.sendKRPC(id, {
                 t: msg.t,
                 y: 'q',
                 q: 'answer_request',
-                a: { receiver: fromNodeId, offer }
+                a: { id: fromNodeId, offer }
             });
         } catch (e) {
             console.error('[KRPC] Error in _krpcRelayOffer:', e);
@@ -138,10 +170,11 @@ export class KRPC {
 
     // Answer an offer request from a peer
     async _krpcAnswerRequest(fromNodeId, msg) {
+        console.log('[KRPC] Answer request from:', fromNodeId);
         // validate, handle errors, retry
         try {
-            const { receiver, offer } = msg.a || {};
-            if (!receiver || !offer) {
+            const { id, offer } = msg.a || {};
+            if (!id || !offer) {
                 console.warn('[KRPC] answer_request missing receiver or offer:', msg);
                 return;
             }
@@ -160,6 +193,7 @@ export class KRPC {
             }
             this._recentAnswers.set(key, now);
             // Create an answer bundle
+            console.log('[KRPC] Answering offer request from:', fromNodeId, 'for target:', target);
             const answer = await this.dht.webrtc.respondToOffer(offer);
             this.sendKRPC(fromNodeId, {
                 t: msg.t,
@@ -193,7 +227,7 @@ export class KRPC {
             this.sendKRPC(target, {
                 t: msg.t,
                 y: 'q',
-                q: 'relay_candidate',
+                q: 'candidate',
                 a: { target: fromNodeId, answer: answer }
             });
         } catch (e) {
@@ -203,26 +237,27 @@ export class KRPC {
 
     // Receive a relay candidate from a peer
     _krpcRelayCandidate(fromNodeId, msg) {
+        console.log('[KRPC] Relay candidate from:', fromNodeId);
         // validate, handle errors, retry
         try {
-            const { target, answer } = msg.a || {};
-            if (!target || !answer) {
-                console.warn('[KRPC] relay_candidate missing target or answer:', msg);
+            const { id, answer } = msg.a || {};
+            if (!id || !answer) {
+                console.warn('[KRPC] candidate missing target or answer:', msg);
                 return;
             }
             // Prevent duplicate relay to same peer in short time
             if (!this._recentRelayCandidates) this._recentRelayCandidates = new Map();
-            const key = `${fromNodeId}:${target}`;
+            const key = `${fromNodeId}:${id}`;
             const now = Date.now();
             if (this._recentRelayCandidates.has(key) && now - this._recentRelayCandidates.get(key) < 5000) {
-                console.log('[KRPC] Skipping duplicate relay_candidate to', key);
+                console.log('[KRPC] Skipping duplicate candidate to', key);
                 return;
             }
             this._recentRelayCandidates.set(key, now);
             // Begin the connection process
-            this.dht.webrtc.receiveAnswer(target, answer)
+            this.dht.webrtc.receiveAnswer(answer.id, answer)
                 .then(() => {
-                    console.log('[KRPC] Successfully relayed candidate to:', target);
+                    console.log('[KRPC] Successfully relayed candidate to:', answer.id);
                 })
                 .catch(err => {
                     console.error('[KRPC] Failed to relay candidate:', err);
@@ -253,12 +288,12 @@ export class KRPC {
         });
     }
 
-    _krpcGetPeers(fromNodeId, msg) {
+    _krpcAnnounce(fromNodeId, msg) {
         // handle missing info_hash, deduplicate, retry
         try {
             const info_hash = msg.a && msg.a.info_hash;
             if (!info_hash) {
-                console.warn('[KRPC] get_peers missing info_hash:', msg);
+                console.warn('[KRPC] announce missing info_hash:', msg);
                 return;
             }
             let values = [];
@@ -305,20 +340,6 @@ export class KRPC {
         } catch (e) {
             console.error('[KRPC] Error in _krpcGetPeers:', e);
         }
-    }
-
-    _krpcAnnounce(fromNodeId, msg) {
-        const info_hash = msg.a && msg.a.info_hash;
-        const peer = msg.a && msg.a.peer;
-        if (!info_hash || !peer) return;
-        if (!this.dht.infoHashPeers.has(info_hash)) this.dht.infoHashPeers.set(info_hash, new Set());
-        this.dht.infoHashPeers.get(info_hash).add(peer);
-        this.dht.addPeer(peer);
-        this.sendKRPC(fromNodeId, {
-            t: msg.t,
-            y: 'r',
-            r: { id: this.dht.nodeId }
-        });
     }
 
     krpcQuery(toNodeId, q, args, onResponse, timeoutMs = 10000) {

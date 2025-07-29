@@ -10,29 +10,41 @@ import { resolve } from 'path';
 
 const PORT = process.env.PORT || process.argv[2] || 8000;
 const server = createServer((req, res) => {
-  // Serve index.html and stats.html
   let url = req.url.split('?')[0];
-  if (url === '/' || url === '/index.html') {
-    try {
-      const html = readFileSync(resolve(__dirname, 'index.html'));
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(html);
-    } catch (e) {
-      res.writeHead(404);
-      res.end('index.html not found');
-    }
-  } else if (url === '/stats') {
-    // Serve a live stats page
-    const stats = getTrackerStats();
+  if (url === '/' || url === '/stats') {
+    // Serve a live stats page with WebSocket client
     const html = `<!DOCTYPE html><html><head><title>WebTracker Stats</title>
-      <meta http-equiv="refresh" content="5">
       <style>body{font-family:sans-serif;}table{border-collapse:collapse;}td,th{border:1px solid #ccc;padding:4px;}</style>
       </head><body>
       <h1>WebSocket Tracker Stats</h1>
-      <p>Rooms: ${stats.rooms} | Peers: ${stats.peers}</p>
-      <table><thead><tr><th>InfoHash</th><th>Peer Count</th><th>Peer IDs</th></tr></thead><tbody>
-      ${stats.roomList.map(r => `<tr><td>${r.infoHash}</td><td>${r.count}</td><td>${r.ids.join(', ')}</td></tr>`).join('')}
-      </tbody></table>
+      <div id="stats">Connecting...</div>
+      <script>
+        function connectStats() {
+          var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/stats-ws');
+          ws.onmessage = function(e) {
+            var stats = JSON.parse(e.data);
+            var html = '<p>infoHashes: ' + stats.infoHashes + ' | Peers: ' + stats.peers + '</p>';
+            html += '<table><thead><tr><th>InfoHash</th><th>Peer Count</th><th>Peer IDs</th></tr></thead><tbody>';
+            for (var i = 0; i < stats.roomList.length; i++) {
+              var r = stats.roomList[i];
+              html += '<tr><td>' + r.infoHash + '</td><td>' + r.count + '</td><td>' + r.ids.join(', ') + '</td></tr>';
+            }
+            html += '</tbody></table>';
+            document.getElementById('stats').innerHTML = html;
+          };
+          ws.onclose = function() {
+            document.getElementById('stats').innerHTML = 'Disconnected from server.';
+            reconnect();
+          };
+          ws.onerror = function() {
+            document.getElementById('stats').innerHTML = 'Error connecting to server.';
+          };
+       }
+        connectStats();
+        function reconnect() {
+          setTimeout(connectStats, 1000);
+        }
+      </script>
       </body></html>`;
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(html);
@@ -44,110 +56,218 @@ const server = createServer((req, res) => {
 
 function getTrackerStats() {
   const roomList = [];
-  for (const [infoHash, set] of rooms.entries()) {
-    roomList.push({ infoHash, count: set.size, ids: Array.from(set).map(p => p.id) });
+  let uniquePeers = new Set();
+  for (const [infoHash, set] of infoHashes.entries()) {
+    const ids = Array.from(set).map(p => p.id);
+    ids.forEach(id => uniquePeers.add(id));
+    roomList.push({ infoHash, count: ids.length, ids });
   }
+  // Count all unique peer IDs
   return {
-    rooms: rooms.size,
-    peers: peers.size,
+    infoHashes: infoHashes.size,
+    peers: uniquePeers.size,
     roomList
   };
 }
 const wss = new WebSocketServer({ server });
+// Stats page WebSocket clients
+const statsClients = new Set();
 
 // Maps infoHash => Set of peer objects { id, ws, lastSeen }
-const rooms = new Map();
-// Maps ws => peerInfo { id, infoHashes: Set, lastSeen }
-const peers = new Map();
+const infoHashes = new Map();
 
 function now() { return Date.now(); }
-function cleanupPeer(ws) {
-  const info = peers.get(ws);
-  if (!info) return;
-  for (const infoHash of info.infoHashes) {
-    const set = rooms.get(infoHash);
-    if (set) {
-      set.delete(info);
-      if (set.size === 0) rooms.delete(infoHash);
-    }
-  }
-  peers.delete(ws);
-}
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  // Check if this is a stats page client
+  if (req.url === '/stats-ws') {
+    statsClients.add(ws);
+    ws.send(JSON.stringify(getTrackerStats()));
+    ws.on('close', () => {
+      statsClients.delete(ws);
+    });
+    ws.on('error', () => {
+      statsClients.delete(ws);
+    });
+    return;
+  }
+  console.log('[DHT] New WebSocket connection');
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
-
+  
   ws.on('message', (data) => {
     let msg;
     try {
       msg = JSON.parse(data);
+      console.log('[DHT] Received message:', msg);
     } catch (e) {
       ws.send(JSON.stringify({ error: 'Invalid JSON' }));
       return;
     }
-    if (msg.action === 'announce') {
-      // { action: 'announce', id, infoHash }
-      if (!msg.id || !msg.infoHash) {
-        ws.send(JSON.stringify({ error: 'Missing id or infoHash' }));
-        return;
-      }
-      let info = peers.get(ws);
-      if (!info) {
-        info = { id: msg.id, infoHashes: new Set(), ws, lastSeen: now() };
-        peers.set(ws, info);
-      }
-      info.infoHashes.add(msg.infoHash);
-      info.lastSeen = now();
-      let set = rooms.get(msg.infoHash);
-      if (!set) {
-        set = new Set();
-        rooms.set(msg.infoHash, set);
-      }
-      set.add(info);
-      // Respond with current peer list (excluding self)
-      const peerList = Array.from(set).filter(p => p !== info).map(p => ({ id: p.id }));
-      ws.send(JSON.stringify({ action: 'peers', infoHash: msg.infoHash, peers: peerList }));
-    } else if (msg.action === 'signal') {
-      // { action: 'signal', to, from, infoHash, data }
-      // data: { type: 'offer'|'answer'|'candidate', ... }
-      if (!msg.to || !msg.from || !msg.infoHash || !msg.data || !msg.data.type) {
-        ws.send(JSON.stringify({ error: 'Missing fields for signal (to, from, infoHash, data.type)' }));
-        return;
-      }
-      // Find peer by id in the room
-      const set = rooms.get(msg.infoHash);
-      if (!set) return;
-      for (const peer of set) {
-        if (peer.id === msg.to) {
-          // Always include type in data for clarity
-          peer.ws.send(JSON.stringify({ action: 'signal', from: msg.from, infoHash: msg.infoHash, data: msg.data }));
-          break;
+    let statsChanged = false;
+    if (msg.y && (msg.y === 'q' || msg.y === 'r' || msg.y === 'e')) {
+      // KRPC support: handle KRPC queries and responses
+      // msg should have 'y' (type), 'q' (query), 'a' (args), 't' (transaction id), etc.
+      // Find the sender peer
+      let senderInfo = { id: msg.a && msg.a.id, ws, lastSeen: now() };
+      let fromNodeId = senderInfo ? senderInfo.id : undefined;
+      // For queries, route to the correct peer(s) or handle locally
+      if (msg.y === 'q') {
+        switch (msg.q) {
+          case 'ping': {
+            ws.send(JSON.stringify({ t: msg.t, y: 'r', r: { id: fromNodeId } }));
+            break;
+          }
+          case 'announce': {  
+            if (!msg.a.id || !msg.a.info_hash) {
+              ws.send(JSON.stringify({ error: 'Missing id or infoHash' }));
+              return;
+            }
+
+            if (!infoHashes.has(msg.a.info_hash)) {
+              infoHashes.set(msg.a.info_hash, new Set());
+            }
+            // Accept announce and add to infoHashes
+            const info_hash = msg.a && msg.a.info_hash;
+            if (info_hash && senderInfo) {
+              const set = infoHashes.get(info_hash);
+              // check of peer already exists by id
+              if (!Array.from(set).some(p => p.id === fromNodeId)) {
+                set.add(senderInfo);
+                statsChanged = true;
+                console.log(`[KRPC] Peer ${fromNodeId} announced for info_hash ${info_hash}`);
+              } else {
+                console.log(`[KRPC] Peer ${fromNodeId} already exists for info_hash ${info_hash}`);
+              }
+            }
+            // Respond with current peer list (excluding self)
+            const peerList = Array.from(infoHashes.get(info_hash) || [])
+              .filter(p => p.id !== fromNodeId) // Exclude self
+
+            for (let peer of peerList) {
+              if (peer.ws.readyState === WebSocket.OPEN && infoHashes.has(msg.a.info_hash)) {
+
+                // krpc format 
+                peer.ws.send(JSON.stringify({
+                  t: msg.t,
+                  y: 'q',
+                  q: 'offer_request',
+                  a: {
+                    id: msg.a.id,
+                    info_hash: msg.a.info_hash,
+                  }
+                  
+                }));
+              }
+            }
+            break;
+          }
+          case 'relay_offer': {
+            if (!msg.a || !msg.a.id || !msg.a.offer) {
+              ws.send(JSON.stringify({ error: 'Missing id or offer' }));
+              return;
+            }
+            const targetId = msg.a.id;
+            const offer = msg.a.offer;
+            // Find the target peer by id
+            let targetPeer = null;
+            for (const [infoHash, set] of infoHashes.entries()) {
+              for (const peer of set) {
+                if (peer.id === targetId) {
+                  targetPeer = peer;
+                  break;
+                }
+              }
+              if (targetPeer) break;
+            }
+            if (!targetPeer) {
+              ws.send(JSON.stringify({ error: 'Unknown target peer' }));
+              return;
+            }
+            // Relay the offer to the target peer
+            targetPeer.ws.send(JSON.stringify({
+              t: msg.t,
+              y: 'q',
+              q: 'answer_request',
+              a: {
+                id: offer.id,
+                offer
+              }
+            }));
+            break;
+          }
+          case 'relay_answer': {
+            if (!msg.a || !msg.a.id || !msg.a.answer) {
+              ws.send(JSON.stringify({ error: 'Missing id or answer' }));
+              return;
+            }
+            const targetId = msg.a.id;
+            const answer = msg.a.answer;
+            // Find the target peer by id
+            let targetPeer = null;
+            for (const [infoHash, set] of infoHashes.entries()) {
+              for (const peer of set) {
+                if (peer.id === targetId) {
+                  targetPeer = peer;
+                  break;
+                }
+              }
+              if (targetPeer) break;
+            }
+            if (!targetPeer) {
+              ws.send(JSON.stringify({ error: 'Unknown target peer' }));
+              return;
+            }
+            // Relay the answer to the target peer
+            targetPeer.ws.send(JSON.stringify({
+              t: msg.t,
+              y: 'q',
+              q: 'candidate',
+              a: { id: msg.a.answer.id, answer: msg.a.answer }
+            }));
+            break;
+          }
+          default:
+            ws.send(JSON.stringify({ t: msg.t, y: 'e', e: [202, 'Unknown query'] }));
         }
+      } else if (msg.y === 'r' || msg.y === 'e') {
+        // For responses/errors, you may want to route to the correct peer or handle callbacks
+        // For now, just log them
+        console.log('[KRPC] Response/Error:', msg);
       }
-    } else if (msg.action === 'leave') {
-      // { action: 'leave', id, infoHash }
-      const info = peers.get(ws);
-      if (info && msg.infoHash && info.infoHashes.has(msg.infoHash)) {
-        info.infoHashes.delete(msg.infoHash);
-        const set = rooms.get(msg.infoHash);
-        if (set) {
-          set.delete(info);
-          if (set.size === 0) rooms.delete(msg.infoHash);
-        }
-      }
-    } else if (msg.action === 'heartbeat') {
-      ws.send(JSON.stringify({ action: 'heartbeat', time: now() }));
     } else {
       ws.send(JSON.stringify({ error: 'Unknown action' }));
+    }
+    // If stats changed, broadcast to stats clients
+    if (statsChanged) {
+      const stats = JSON.stringify(getTrackerStats());
+      for (const client of statsClients) {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(stats);
+        }
+      }
     }
   });
 
   ws.on('close', () => {
     cleanupPeer(ws);
+    // Broadcast stats update on disconnect
+    const stats = JSON.stringify(getTrackerStats());
+    for (const client of statsClients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(stats);
+      }
+    }
   });
   ws.on('error', () => {
     cleanupPeer(ws);
+    // Broadcast stats update on error/disconnect
+    const stats = JSON.stringify(getTrackerStats());
+    for (const client of statsClients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(stats);
+      }
+    }
   });
 });
 
@@ -163,17 +283,26 @@ setInterval(() => {
     ws.ping();
   });
   // Remove stale peers (not seen in 60s)
-  const cutoff = now() - 60000;
-  for (const [ws, info] of peers.entries()) {
-    if (info.lastSeen < cutoff) {
-      ws.terminate();
-      cleanupPeer(ws);
-    }
-  }
+
 }, 30000);
 
 server.listen(PORT, () => {
   console.log(`WebSocket signaling server running on port ${PORT}`);
 });
 
+function cleanupPeer(ws) {
+  // Remove peer from all infoHashes
+  for (const [infoHash, set] of infoHashes.entries()) {
+    for (const peer of set) {
+      if (peer.ws === ws) {
+        set.delete(peer);
+        break;
+      }
+    }
+    // If no peers left, remove the infoHash entry
+    if (set.size === 0) {
+      infoHashes.delete(infoHash);
+    }
+  }
+}
 

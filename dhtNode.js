@@ -20,6 +20,7 @@ export class DHT extends EventEmitter {
         if (!this._playbackPositions) this._playbackPositions = new Map();
         this._playbackPositions.set(infoHash, relIndex);
     }
+
         /**
      * @param {Uint8Array|null} privateKey
      * @param {string|null} trackerUrl - Optional WebSocket tracker URL
@@ -48,6 +49,12 @@ export class DHT extends EventEmitter {
 
         // --- Tracker (optional) ---
         this.trackerUrl = trackerUrl;
+        this.trackerSocket = null;
+        this.trackerReconnectInterval = null;
+
+        if (this.trackerUrl) {
+            this._connectToTracker();
+        }
 
         // --- Torrent InfoHash Peers ---
         this.infoHashPeers = new Map();
@@ -67,20 +74,27 @@ export class DHT extends EventEmitter {
         this.krpcQuery = (toNodeId, q, args, onResponse) => this.krpc.krpcQuery(toNodeId, q, args, onResponse);
         this.ping = (toNodeId, args = {}, onResponse) => this.krpc.krpcQuery(toNodeId, 'ping', args, onResponse);
         this.findNode = (toNodeId, args = {}, onResponse) => this.krpc.krpcQuery(toNodeId, 'find_node', args, onResponse);
-        this.getPeers = (toNodeId, args = {}, onResponse) => this.krpc.krpcQuery(toNodeId, 'get_peers', args, onResponse);
+        this.getPeers = (toNodeId, args = {}, onResponse) => this.krpc.krpcQuery(toNodeId, 'announce', args, onResponse);
         this.announcePeer = (toNodeId, args = {}, onResponse) => this.krpc.krpcQuery(toNodeId, 'announce_peer', args, onResponse);
 
         // Relay signaling helpers
         this.relayOffer = (targetNodeId, offer, cb) => this.krpc.krpcQuery(targetNodeId, 'relay_offer', { target: targetNodeId, offer }, cb);
         this.relayAnswer = (targetNodeId, answer, cb) => this.krpc.krpcQuery(targetNodeId, 'relay_answer', { target: targetNodeId, answer }, cb);
-        this.relayCandidate = (targetNodeId, candidate, cb) => this.krpc.krpcQuery(targetNodeId, 'relay_candidate', { target: targetNodeId, candidate }, cb);
+        this.relayCandidate = (targetNodeId, candidate, cb) => this.krpc.krpcQuery(targetNodeId, 'candidate', { target: targetNodeId, candidate }, cb);
 
         // Listen for incoming relay messages (from KRPC)
         if (this.webrtc && this.webrtc.onDataChannel) {
             const origOnDataChannel = this.webrtc.onDataChannel;
             this.webrtc.onDataChannel = (nodeId, dc) => {
-                if (origOnDataChannel) origOnDataChannel(nodeId, dc);
+                if (origOnDataChannel) origOnDataChannel(nodeId, dc, dc.label);
                 if (dc) {
+                    if (!this.infoHashPeers[dc.label]) {
+                        this.infoHashPeers[dc.label] = new Set();
+                    }
+                    if (!this.infoHashPeers[dc.label].has(nodeId)) {
+                        this.infoHashPeers[dc.label].add(nodeId);
+                        console.log('[DHT] Added peer:', nodeId, 'for room:', dc.label);
+                    }
                     dc.addEventListener('message', (event) => {
                         try {
                             const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
@@ -88,7 +102,7 @@ export class DHT extends EventEmitter {
                                 this._onRelayOffer(msg.from, msg.offer);
                             } else if (msg && msg.type === 'relay_answer') {
                                 this._onRelayAnswer(msg.from, msg.answer);
-                            } else if (msg && msg.type === 'relay_candidate') {
+                            } else if (msg && msg.type === 'candidate') {
                                 this._onRelayCandidate(msg.from, msg.candidate);
                             }
                         } catch (e) {}
@@ -96,6 +110,180 @@ export class DHT extends EventEmitter {
                 }
             };
         }
+    }
+
+
+    _connectToTracker() {
+        if (this.trackerSocket) {
+            // Check if already connected
+            if (this.trackerSocket.readyState === WebSocket.OPEN) {
+                console.log('[DHT] Already connected to tracker');
+                return;
+            }
+        }
+        
+        this.trackerSocket = new WebSocket(this.trackerUrl);
+        
+        this.trackerSocket.onopen = () => {
+            console.log('[DHT] Connected to tracker');
+            this.emit('trackerConnected');
+            this.getTrackerPeers(this.nodeId);
+        };
+        
+        this.trackerSocket.onmessage = (event) => {
+            try {
+                const msg = JSON.parse(event.data);
+                this._handleTrackerMessage(msg);
+            } catch (e) {
+                console.error('[DHT] Error parsing tracker message:', e);
+            }
+        };
+        
+        this.trackerSocket.onclose = () => {
+            console.log('[DHT] Disconnected from tracker');
+            this.emit('trackerDisconnected');
+            this._scheduleTrackerReconnect();
+        };
+        
+        this.trackerSocket.onerror = (error) => {
+            console.error('[DHT] Tracker error:', error);
+            this.emit('trackerError', error);
+        };
+    }
+    
+    _scheduleTrackerReconnect() {
+        if (this.trackerReconnectInterval) return;
+        
+        this.trackerReconnectInterval = setInterval(() => {
+            if (!this.trackerSocket || this.trackerSocket.readyState === WebSocket.CLOSED) {
+                console.log('[DHT] Attempting to reconnect to tracker...');
+                this._connectToTracker();
+            } else {
+                this.trackerReconnectInterval = null;
+            }
+        }, 1000);
+    }
+
+    
+    /**
+     * Retrieve the current peer list for a topic/content from the WebSocket tracker.
+     * @param {string} infoHash
+     * @returns {Promise<Array<{id: string}>>}
+     */
+    /**
+     * Retrieve the current peer list for a topic/content from the WebSocket tracker,
+     * falling back to DHT KRPC announce if the tracker is unavailable or times out.
+     * @param {string} infoHash
+     * @returns {Promise<Array<{id: string}>>}
+     */
+    getTrackerPeers(infoHash) {
+        // Try tracker first
+        const tryTracker = () => {
+            return new Promise((resolve, reject) => {
+                if (!this.trackerSocket || this.trackerSocket.readyState !== 1) {
+                    return reject(new Error('WebSocket tracker not connected'));
+                }
+                const handler = (event) => {
+                    try {
+                        const msg = JSON.parse(event.data);
+                        if (msg.action === 'announce' && msg.infoHash === infoHash) {
+                            this.trackerSocket.removeEventListener('message', handler);
+                            resolve(msg.peers || []);
+                            console.log('[DHT] Received peers from tracker:', msg.peers);
+                        } else if (msg.error) {
+                            this.trackerSocket.removeEventListener('message', handler);
+                            reject(new Error(msg.error));
+                        }
+                    } catch (e) {
+                        console.error('[DHT] Error parsing tracker message:', e);
+                    }
+                };
+                this.trackerSocket.addEventListener('message', handler);
+                console.log('[DHT] Requesting peers from tracker for infoHash:', infoHash);
+                this.announceToTracker(infoHash);
+            });
+        };
+
+        // Fallback to DHT announce
+        const tryDHT = () => {
+            return new Promise((resolve, reject) => {
+                // Use our own nodeId as the target for announce
+                this.krpcQuery(this.nodeId, 'announce', { id: this.nodeId, info_hash: infoHash }, (resp) => {
+                    if (resp && resp.r && Array.isArray(resp.r.values)) {
+                        resolve(resp.r.values);
+                    } else {
+                        resolve([]);
+                    }
+                });
+                // Optionally add a timeout for DHT as well
+                setTimeout(() => resolve([]), 7000);
+            });
+        };
+
+        return tryTracker().catch((e) => {
+            console.error('[DHT] Tracker request failed:', e);
+            return tryDHT();
+        });
+    }
+    
+    _handleTrackerMessage(msg) {
+        console.log('[DHT] Tracker message:', msg);
+        this.handleKRPC(msg.a.id, msg);
+    }
+    
+    _handleTrackerPeers(infoHash, peers) {
+        // Add peers to routing table and infoHashPeers map
+        if (!this.infoHashPeers.has(infoHash)) {
+            this.infoHashPeers.set(infoHash, new Set());
+        }
+        
+        peers.forEach(peer => {
+            const peerInfo = {
+                nodeId: peer.id,
+                lastSeen: Date.now(),
+                // Add other peer info as needed
+            };
+            
+            this.infoHashPeers.get(infoHash).add(peerInfo);
+            this.addPeer(peerInfo);
+        });
+    }
+    
+    _handleTrackerSignal(fromNodeId, infoHash, signal) {
+        // Handle WebRTC signaling via tracker
+        if (signal.type === 'offer') {
+            this.webrtc.receiveAnswer(fromNodeId, signal)
+                .then(() => console.log('[DHT] WebRTC connection established via tracker'))
+                .catch(err => console.error('[DHT] WebRTC connection failed:', err));
+        } else if (signal.type === 'answer') {
+            this.webrtc.receiveAnswer(fromNodeId, signal);
+        } else if (signal.type === 'candidate') {
+            // Handle ICE candidate
+        }
+    }
+    
+    announceToTracker(infoHash) {
+        if (!this.trackerSocket || this.trackerSocket.readyState !== WebSocket.OPEN) {
+            return false;
+        }
+        this.krpcQuery(this.nodeId, 'announce', { id: this.nodeId, info_hash: infoHash });
+        return true;
+    }
+    
+    sendSignalViaTracker(toNodeId, infoHash, signal) {
+        if (!this.trackerSocket || this.trackerSocket.readyState !== WebSocket.OPEN) {
+            return false;
+        }
+        
+        this.trackerSocket.send(JSON.stringify({
+            action: 'signal',
+            to: toNodeId,
+            from: this.nodeId,
+            infoHash,
+            data: signal
+        }));
+        
+        return true;
     }
 
     // --- Relay signaling message handlers ---
@@ -127,7 +315,7 @@ export class DHT extends EventEmitter {
     // --- Peer Discovery and Offer Forwarding ---
     // Call this after connecting to a new peer to discover and connect to more peers
     discoverAndRelayOffers(infoHash) {
-        // For each peer discovered via get_peers, relay an offer
+        // For each peer discovered via announce, relay an offer
         for (const [peerId, peerInfo] of (this.routingTable.groups.group1.entries())) {
             if (peerId !== this.nodeId) {
                 // Example: send offer (application should generate offer and call relayOffer)

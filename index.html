@@ -54,6 +54,32 @@
 -->
 <script type="module">
 import { createRoom } from './magnet.js';
+
+import { DHT, TorrentStreamer, toHex } from './index.js';
+// Import noble-secp256k1 if needed for DHT
+
+// Demo: create DHT node, pass connection state callback
+const dht = new DHT(null, 'ws://localhost:8080', handleConnectionStateChange);
+// Patch the WebRTCManager's onDataChannel to also update the peer list
+if (dht && dht.webrtc) {
+    const origOnDataChannel = dht.webrtc.onDataChannel;
+    dht.webrtc.onDataChannel = (nodeId, dc) => {
+        if (origOnDataChannel) origOnDataChannel(nodeId, dc);
+        // Always register the open event handler
+        if (dc) {
+            const oldOnOpen = dc.onopen;
+            dc.onopen = () => {
+                handleDataChannelOpen(nodeId, dc);
+                if (oldOnOpen) oldOnOpen();
+            };
+            // If already open, call immediately
+            if (dc.readyState === 'open') {
+                handleDataChannelOpen(nodeId, dc);
+            }
+        }
+    };
+}
+
 // Room join logic
 const roomNameInput = document.getElementById('roomNameInput');
 const joinRoomBtn = document.getElementById('joinRoomBtn');
@@ -62,43 +88,48 @@ let currentRoomInfoHash = null;
 
 joinRoomBtn.onclick = async () => {
     const roomName = roomNameInput.value.trim();
+    const { infoHash } = await createRoom(roomName);
     if (!roomName) {
         roomInfoHashDiv.textContent = 'Enter a room name.';
         return;
     }
+
+    dht.trackerSocket.onclose = () => {
+        roomInfoHashDiv.textContent = 'Disconnected from tracker.';
+        currentRoomInfoHash = null;
+        // Set a watcher for the reconnection
+        setTimeout(() => {
+            if (!currentRoomInfoHash) {
+                roomInfoHashDiv.textContent = 'Reconnecting to tracker...';
+                dht.getTrackerPeers(infoHash, (peers) => {
+                    if (peers && peers.length > 0) {
+                        console.log('Reconnected to tracker, discovered peers:', infoHash, peers);
+                        roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
+                    } else {
+                        roomInfoHashDiv.textContent = 'No peers found after reconnection.';
+                    }
+                });                
+            }
+        }, 1000);
+    };
     try {
-        joinRoomBtn.disabled = true;
+        if (currentRoomInfoHash) {
+            // If already in a room, leave it first
+            console.log('Already in room:', currentRoomInfoHash);
+            return;
+        }
         roomInfoHashDiv.textContent = 'Joining room...';
-        const { infoHash } = await createRoom(roomName);
         currentRoomInfoHash = infoHash;
+
+        dht.getTrackerPeers(infoHash);
+
         roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
-        joinRoomBtn.disabled = false;
+        
     } catch (e) {
         roomInfoHashDiv.textContent = 'Error: ' + e.message;
-        joinRoomBtn.disabled = false;
     }
 };
 
-import { DHT, TorrentStreamer, toHex } from './index.js';
-// Import noble-secp256k1 if needed for DHT
-
-// Demo: create DHT node, pass connection state callback
-const dht = new DHT(null, null, handleConnectionStateChange);
-// Patch the WebRTCManager's onDataChannel to also update the peer list
-if (dht && dht.webrtc) {
-    const origOnDataChannel = dht.webrtc.onDataChannel;
-    dht.webrtc.onDataChannel = (nodeId, dc) => {
-        if (origOnDataChannel) origOnDataChannel(nodeId, dc);
-        // Always register the open event handler
-        if (dc) {
-            dc.onopen = () => handleDataChannelOpen(nodeId, dc);
-            // If already open, call immediately
-            if (dc.readyState === 'open') {
-                handleDataChannelOpen(nodeId, dc);
-            }
-        }
-    };
-}
 
 const status = document.getElementById('status');
 const nodeIdDiv = document.getElementById('nodeId');
@@ -122,15 +153,15 @@ function handleDataChannelOpen(nodeId, dc) {
             console.log('Added peer to infoHashPeers:', displayId, 'for room:', currentRoomInfoHash);
         }
     }
+    if (peerStates.has('__pending_offer__')) {
+        peerStates.delete('__pending_offer__');
+    }
     if (peerStates.has(displayId)) {
         // If already connected, do nothing
         if (peerStates.get(displayId) === 'connected') {
             peerConnectStatus.textContent = `Peer ${displayId}: connected`;
             return;
         }
-    }
-    if (peerStates.has('__pending_offer__')) {
-        peerStates.delete('__pending_offer__');
     }
     peerStates.set(displayId, 'connected');
     updatePeerList();
@@ -149,11 +180,11 @@ function handleDataChannelOpen(nodeId, dc) {
                 } else if (msg && msg.r && msg.r.nodes) {
                     console.log('Discovered nodes for room:', currentRoomInfoHash, msg.r.nodes);
                 } else {
-                    console.warn('getPeers: no peers or nodes found:', msg);
+                    console.warn('announce: no peers or nodes found:', msg);
                 }
             });
             // This will trigger the onPeers callback in the DHT
-            console.log('Sent get_peers for room:', currentRoomInfoHash);
+            console.log('Sent announce for room:', currentRoomInfoHash);
             dht.onPeers = (peers) => {
                 console.log('Discovered peers:', currentRoomInfoHash, peers);
                 // You can handle discovered peers here (e.g., relay offers)
@@ -294,7 +325,6 @@ acceptOfferBtn.onclick = async () => {
         return;
     }
     // Show pending entry in peer list
-    peerStates.set('__pending_offer__', 'pending');
     updatePeerList();
     try {
         const bundle = JSON.parse(input);

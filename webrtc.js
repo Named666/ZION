@@ -2,13 +2,14 @@
 import { toBase64Url, fromBase64Url } from './utils.js';
 
 export class WebRTCManager {
-    constructor(nodeId, onDataChannel, onConnectionStateChange) {
+    constructor(nodeId, onDataChannel, onConnectionStateChange, tracker = null) {
         this.nodeId = nodeId;
         this.activeConnections = new Map(); // nodeId => RTCPeerConnection
         // Map: nodeId => Map<label, RTCDataChannel>
         this.dataChannels = new Map();
         this.onDataChannel = onDataChannel;
         this.onConnectionStateChange = onConnectionStateChange;
+        this.tracker = tracker; // Optional tracker for peer discovery
     }
 
     async createDataChannelForPeer(toNodeId, label = "chat") {
@@ -35,7 +36,7 @@ export class WebRTCManager {
 
     async createOfferBundle(label = "chat") {
         const pc = new RTCPeerConnection({ iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' }
+            { urls: 'stun:stun1.l.google.com:19302' },
         ] });
         const dc = pc.createDataChannel(label);
         // The offer is for a remote peer, but we don't know their nodeId yet. Use a temp key until answer is received.
@@ -44,12 +45,14 @@ export class WebRTCManager {
         this._setupConnectionEvents(tempKey, pc, dc, label);
         const candidates = [];
         pc.onicecandidate = (event) => {
+            console.log(event.candidate);
             if (event.candidate) candidates.push(event.candidate);
         };
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await this._waitForIce(pc);
         this._storeConnection(tempKey, pc, dc, label);
+        console.log(pc.localDescription)
         return {
             id: this.nodeId,
             signal: toBase64Url(JSON.stringify(pc.localDescription)),
@@ -72,16 +75,14 @@ export class WebRTCManager {
             candidates = answerBundle.candidates || [];
             label = answerBundle.label || "chat";
         }
-        // The offer was stored under a temp key; re-map to fromNodeId now
         let pc = this.activeConnections.get(fromNodeId);
         if (!pc) {
             pc = this.activeConnections.get('__pending_offer__');
-            pc.nodeId = fromNodeId; // Set the real nodeId on the connection
+            pc.nodeId = fromNodeId;
             if (pc) {
                 console.log('[WebRTC] Remapping __pending_offer__ to', fromNodeId);
                 this.activeConnections.delete('__pending_offer__');
                 this.activeConnections.set(fromNodeId, pc);
-                // Also re-map dataChannel if present
                 const pendingLabelMap = this.dataChannels.get('__pending_offer__');
                 if (pendingLabelMap && pendingLabelMap.has(label)) {
                     const dc = pendingLabelMap.get(label);
@@ -95,15 +96,11 @@ export class WebRTCManager {
                         this.dataChannels.set(fromNodeId, labelMap);
                     }
                     labelMap.set(label, dc);
-                    // Patch: set nodeId property on dataChannel for UI
                     dc.nodeId = fromNodeId;
-                    // Remove any previous onopen handler to avoid firing with __pending_offer__
                     dc.onopen = null;
-                    // If the DataChannel is already open, trigger onDataChannel with the correct nodeId
                     if (dc.readyState === 'open' && this.onDataChannel) {
                         this.onDataChannel(fromNodeId, dc, label);
                     } else if (this.onDataChannel) {
-                        // Set a new onopen handler for the real nodeId
                         dc.onopen = () => this.onDataChannel(fromNodeId, dc, label);
                     }
                     this._setupConnectionEvents(fromNodeId, pc, dc, label);
@@ -122,12 +119,30 @@ export class WebRTCManager {
             throw e;
         }
         const answer = new RTCSessionDescription(answerObj);
+        // Buffer ICE candidates until remote description is set
+        let candidateBuffer = [];
+        let remoteDescSet = false;
+        pc._bufferedAddIceCandidate = (candidate) => {
+            if (!remoteDescSet) {
+                candidateBuffer.push(candidate);
+            }
+        };
         try {
             await pc.setRemoteDescription(answer);
-            console.log('[WebRTC] setRemoteDescription(answer) success for', fromNodeId);
+            remoteDescSet = true;
+            console.log('[WebRTC] setRemoteDescription(answer) success for', fromNodeId, pc.remoteDescription);
         } catch (e) {
             console.error('[WebRTC] setRemoteDescription(answer) failed for', fromNodeId, e);
             throw e;
+        }
+        // Add buffered candidates
+        for (const c of candidateBuffer) {
+            try {
+                await pc.addIceCandidate(new RTCIceCandidate(c));
+                console.log('[WebRTC] addIceCandidate success (from buffer)', c);
+            } catch (e) {
+                console.warn('[WebRTC] addIceCandidate failed (from buffer)', c, e);
+            }
         }
         // Add ICE candidates after remote description
         for (const c of candidates) {
@@ -167,7 +182,9 @@ export class WebRTCManager {
 
     async respondToOffer(offerBundle) {
         const { id: fromNodeId, pubkey, signal, candidates: offerCandidates = [], label = "chat" } = offerBundle;
-        const pc = new RTCPeerConnection({ iceServers: [] });
+        const pc = new RTCPeerConnection({ iceServers: [
+            { urls: 'stun:stun1.l.google.com:19302' },
+        ] });
         pc.ondatachannel = (event) => {
             const dc = event.channel;
             // Patch: set nodeId property on dataChannel for UI
@@ -183,15 +200,17 @@ export class WebRTCManager {
         this._setupConnectionEvents(fromNodeId, pc, null, label);
         const answerCandidates = [];
         pc.onicecandidate = (event) => {
+            console.log(event.candidate);
             if (event.candidate) answerCandidates.push(event.candidate);
         };
         const offer = new RTCSessionDescription(JSON.parse(fromBase64Url(signal)));
         await pc.setRemoteDescription(offer);
+        console.log('[WebRTC] setRemoteDescription(offer) success for', fromNodeId, pc.remoteDescription);
         // Add offerer's ICE candidates after remote description
         for (const c of offerCandidates) {
             if (c && c.candidate) {
                 try {
-                    await pc.addIceCandidate(new RTCIceCandidate(c));
+                    await pc.addIceCandidate(new RTCIceCandidate(c));   
                 } catch (e) {
                     // Ignore errors for end-of-candidates
                 }
@@ -258,7 +277,15 @@ export class WebRTCManager {
                 this.activeConnections.delete(nodeId);
                 // Remove all data channels for this nodeId
                 this.dataChannels.delete(nodeId);
-                if (this.onConnectionStateChange) this.onConnectionStateChange(nodeId, pc.connectionState);
+                if (dc) {
+                    dc.close();
+                }
+            } else {
+                console.log('[WebRTC] Connection state change:', pc.nodeId || nodeId, pc.connectionState);
+                console.log('[WebRTC] Connection:', pc);
+            }
+            if (this.onConnectionStateChange) {
+                this.onConnectionStateChange(nodeId, pc.connectionState);
             }
         };
         if (dc && this.onDataChannel) {
@@ -298,9 +325,20 @@ export class WebRTCManager {
                 if (this.onConnectionStateChange) this.onConnectionStateChange(nodeId, 'failed');
             };
         }
+        pc.oniceconnectionstatechange = () => {
+            console.log('[WebRTC] ICE connection state change:', pc.nodeId || nodeId, pc.iceConnectionState);
+        };
+        pc.onsignalingstatechange = () => {
+            console.log('[WebRTC] Signaling state change:', pc.nodeId || nodeId, pc.signalingState);
+        };
+        pc.onicecandidateerror = (event) => {
+            console.error('[WebRTC] ICE candidate error:', event);
+        };
     }
 
-    _waitForIce(pc) {
+    
+
+    async _waitForIce(pc) {
         return new Promise(resolve => {
             if (pc.iceGatheringState === "complete") return resolve();
             pc.onicegatheringstatechange = () => {
