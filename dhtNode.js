@@ -176,7 +176,7 @@ export class DHT extends EventEmitter {
      * @param {string} infoHash
      * @returns {Promise<Array<{id: string}>>}
      */
-    getTrackerPeers(infoHash) {
+    getTrackerPeers(infoHash, peersCallback) {
         // Try tracker first
         const tryTracker = () => {
             return new Promise((resolve, reject) => {
@@ -186,10 +186,14 @@ export class DHT extends EventEmitter {
                 const handler = (event) => {
                     try {
                         const msg = JSON.parse(event.data);
-                        if (msg.action === 'announce' && msg.infoHash === infoHash) {
+                        if (msg.q === 'answer_request') {
                             this.trackerSocket.removeEventListener('message', handler);
-                            resolve(msg.peers || []);
-                            console.log('[DHT] Received peers from tracker:', msg.peers);
+                            resolve(msg.a.nodes || []);
+                            peersCallback();
+                        } else if (msg.q === 'offer_request') {
+                            this.trackerSocket.removeEventListener('message', handler);
+                            resolve(msg.a.peers || []);
+                            peersCallback();
                         } else if (msg.error) {
                             this.trackerSocket.removeEventListener('message', handler);
                             reject(new Error(msg.error));
@@ -228,7 +232,11 @@ export class DHT extends EventEmitter {
     
     _handleTrackerMessage(msg) {
         console.log('[DHT] Tracker message:', msg);
-        this.handleKRPC(msg.a.id, msg);
+        if (msg.a && msg.a.id) {
+            this.handleKRPC(msg.a.id, msg);
+        } else if (msg.r && msg.r.id) {
+            this.handleKRPC(msg.r.id, msg);
+        }
     }
     
     _handleTrackerPeers(infoHash, peers) {
@@ -847,8 +855,8 @@ export class DHT extends EventEmitter {
     // handleDHTMessage is now redundant with KRPC, so removed.
 
     // --- WebRTC Bootstrapping ---
-    async createOfferBundle() {
-        return this.webrtc.createOfferBundle();
+    async createOfferBundle(label) {
+        return this.webrtc.createOfferBundle(label);
     }
     async receiveAnswer(fromNodeId, base64Answer) {
         return this.webrtc.receiveAnswer(fromNodeId, base64Answer);

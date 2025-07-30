@@ -52,7 +52,6 @@ export class KRPC {
             }
         }
         const m = msg;
-        console.log('[KRPC] Received message:', m, 'from:', fromNodeId);
         if (!m || !m.y) {
             console.warn('[KRPC] Invalid message format:', m);
             return;
@@ -83,7 +82,6 @@ export class KRPC {
                     this._krpcRelayOffer(fromNodeId, m);
                     break;
                 case 'answer_request':
-                    console.log('[KRPC] Answer request from:', fromNodeId);
                     this._krpcAnswerRequest(fromNodeId, m);
                     break;
                 case 'relay_answer':
@@ -124,7 +122,7 @@ export class KRPC {
             }
             this._recentOffers.set(key, now);
             // Create an offer bundle
-            const offer = await this.dht.createOfferBundle();
+            const offer = await this.dht.createOfferBundle(info_hash);
             this.krpcQuery(fromNodeId, 'relay_offer', {
                 id,
                 offer
@@ -170,7 +168,7 @@ export class KRPC {
 
     // Answer an offer request from a peer
     async _krpcAnswerRequest(fromNodeId, msg) {
-        console.log('[KRPC] Answer request from:', fromNodeId);
+        console.log('[KRPC] Answer offer from:', fromNodeId);
         // validate, handle errors, retry
         try {
             const { id, offer } = msg.a || {};
@@ -193,7 +191,6 @@ export class KRPC {
             }
             this._recentAnswers.set(key, now);
             // Create an answer bundle
-            console.log('[KRPC] Answering offer request from:', fromNodeId, 'for target:', target);
             const answer = await this.dht.webrtc.respondToOffer(offer);
             this.sendKRPC(fromNodeId, {
                 t: msg.t,

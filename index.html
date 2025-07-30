@@ -19,6 +19,15 @@
     </div>
     <div id="roomInfoHash" style="margin-bottom:8px;color:#888;font-size:0.97em;"></div>
     <div id="peerList" style="margin-top:18px;color:#444;font-size:0.97em;"></div>
+    <h3>P2P Chat (IRC-style)</h3>
+    <div id="chatLog" style="height:160px;overflow-y:auto;background:#f4f4f4;border:1px solid #ccc;padding:8px 6px 8px 8px;margin-bottom:8px;font-size:0.98em;"></div>
+    <div style="display:flex;align-items:center;">
+        <input type="text" id="chatInput" placeholder="Type a message..." style="width:75%;padding:7px;font-size:1em;">
+        <button id="chatSendBtn">Send</button>
+    </div>
+    
+    <div id="nodeId" style="margin-top:6px;color:#888;font-size:0.95em;"></div>
+    <div id="nodeInfo" style="margin-top:6px;color:#666;font-size:0.93em;white-space:pre-wrap;"></div>
     <div id="connect">
         <hr style="margin:6px 0 6px 0;">
         <h3>Manual Peer Connect (WebRTC)</h3>
@@ -36,16 +45,7 @@
         <div id="status"></div>
     </div>
 
-    <div id="nodeId" style="margin-top:6px;color:#888;font-size:0.95em;"></div>
-    <div id="nodeInfo" style="margin-top:6px;color:#666;font-size:0.93em;white-space:pre-wrap;"></div>
-
     <hr style="margin:6px 0 6px 0;">
-    <h3>P2P Chat (IRC-style)</h3>
-    <div id="chatLog" style="height:160px;overflow-y:auto;background:#f4f4f4;border:1px solid #ccc;padding:8px 6px 8px 8px;margin-bottom:8px;font-size:0.98em;"></div>
-    <div style="display:flex;align-items:center;">
-        <input type="text" id="chatInput" placeholder="Type a message..." style="width:75%;padding:7px;font-size:1em;">
-        <button id="chatSendBtn">Send</button>
-    </div>
 </div>
 
 <!--
@@ -101,30 +101,25 @@ joinRoomBtn.onclick = async () => {
         setTimeout(() => {
             if (!currentRoomInfoHash) {
                 roomInfoHashDiv.textContent = 'Reconnecting to tracker...';
-                dht.getTrackerPeers(infoHash, (peers) => {
-                    if (peers && peers.length > 0) {
-                        console.log('Reconnected to tracker, discovered peers:', infoHash, peers);
-                        roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
-                    } else {
-                        roomInfoHashDiv.textContent = 'No peers found after reconnection.';
-                    }
-                });                
+                dht.getTrackerPeers(infoHash, () => {
+                    roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
+                });
             }
         }, 1000);
     };
     try {
-        if (currentRoomInfoHash) {
-            // If already in a room, leave it first
+        if (currentRoomInfoHash && currentRoomInfoHash === infoHash) {
             console.log('Already in room:', currentRoomInfoHash);
             return;
         }
         roomInfoHashDiv.textContent = 'Joining room...';
         currentRoomInfoHash = infoHash;
 
-        dht.getTrackerPeers(infoHash);
+        dht.getTrackerPeers(infoHash, () => {
+            roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
+            console.log('Joined room:', infoHash);
+        });  
 
-        roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
-        
     } catch (e) {
         roomInfoHashDiv.textContent = 'Error: ' + e.message;
     }
@@ -150,7 +145,7 @@ function handleDataChannelOpen(nodeId, dc) {
         }
         if (!dht.infoHashPeers[currentRoomInfoHash].has(displayId)) {
             dht.infoHashPeers[currentRoomInfoHash].add(displayId);
-            console.log('Added peer to infoHashPeers:', displayId, 'for room:', currentRoomInfoHash);
+            console.log('Added peer to infoHashPeers:', displayId, 'for room:', dc.label);
         }
     }
     if (peerStates.has('__pending_offer__')) {
@@ -173,16 +168,7 @@ function handleDataChannelOpen(nodeId, dc) {
     // After connecting, send a get_peers KRPC query for the current room infoHash
     if (dht && typeof dht.getPeers === 'function' && currentRoomInfoHash) {
         try {
-            dht.getPeers(nodeId, { id: dht.nodeId, info_hash: currentRoomInfoHash }, (msg) => {
-                if (msg && msg.r && msg.r.values) {
-                    console.log('Discovered peers for room:', currentRoomInfoHash, msg.r.values);
-
-                } else if (msg && msg.r && msg.r.nodes) {
-                    console.log('Discovered nodes for room:', currentRoomInfoHash, msg.r.nodes);
-                } else {
-                    console.warn('announce: no peers or nodes found:', msg);
-                }
-            });
+            dht.getPeers(nodeId, { id: dht.nodeId, info_hash: currentRoomInfoHash })
             // This will trigger the onPeers callback in the DHT
             console.log('Sent announce for room:', currentRoomInfoHash);
             dht.onPeers = (peers) => {
@@ -427,7 +413,7 @@ function updateTypingPreviews() {
             const div = document.createElement('div');
             div.className = 'typing-preview';
             div.style.color = '#888';
-            div.textContent = `${from} is typing: ${state.text}`;
+            div.textContent = `${from}: ${state.text}`;
             chatLog.appendChild(div);
         }
     }

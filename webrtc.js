@@ -45,7 +45,6 @@ export class WebRTCManager {
         this._setupConnectionEvents(tempKey, pc, dc, label);
         const candidates = [];
         pc.onicecandidate = (event) => {
-            console.log(event.candidate);
             if (event.candidate) candidates.push(event.candidate);
         };
         const offer = await pc.createOffer();
@@ -63,7 +62,6 @@ export class WebRTCManager {
     }
 
     async receiveAnswer(fromNodeId, answerBundle) {
-        console.log('[WebRTC] receiveAnswer called for peer', fromNodeId, answerBundle);
         let signal, candidates, label;
         if (typeof answerBundle === 'string') {
             // Backward compatibility: just the signal
@@ -80,7 +78,6 @@ export class WebRTCManager {
             pc = this.activeConnections.get('__pending_offer__');
             pc.nodeId = fromNodeId;
             if (pc) {
-                console.log('[WebRTC] Remapping __pending_offer__ to', fromNodeId);
                 this.activeConnections.delete('__pending_offer__');
                 this.activeConnections.set(fromNodeId, pc);
                 const pendingLabelMap = this.dataChannels.get('__pending_offer__');
@@ -130,18 +127,14 @@ export class WebRTCManager {
         try {
             await pc.setRemoteDescription(answer);
             remoteDescSet = true;
-            console.log('[WebRTC] setRemoteDescription(answer) success for', fromNodeId, pc.remoteDescription);
         } catch (e) {
-            console.error('[WebRTC] setRemoteDescription(answer) failed for', fromNodeId, e);
             throw e;
         }
         // Add buffered candidates
         for (const c of candidateBuffer) {
             try {
                 await pc.addIceCandidate(new RTCIceCandidate(c));
-                console.log('[WebRTC] addIceCandidate success (from buffer)', c);
             } catch (e) {
-                console.warn('[WebRTC] addIceCandidate failed (from buffer)', c, e);
             }
         }
         // Add ICE candidates after remote description
@@ -149,7 +142,6 @@ export class WebRTCManager {
             if (c && c.candidate) {
                 try {
                     await pc.addIceCandidate(new RTCIceCandidate(c));
-                    console.log('[WebRTC] addIceCandidate success', c);
                 } catch (e) {
                     console.warn('[WebRTC] addIceCandidate failed', c, e);
                 }
@@ -200,7 +192,6 @@ export class WebRTCManager {
         this._setupConnectionEvents(fromNodeId, pc, null, label);
         const answerCandidates = [];
         pc.onicecandidate = (event) => {
-            console.log(event.candidate);
             if (event.candidate) answerCandidates.push(event.candidate);
         };
         const offer = new RTCSessionDescription(JSON.parse(fromBase64Url(signal)));

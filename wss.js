@@ -194,6 +194,11 @@ wss.on('connection', (ws, req) => {
                 offer
               }
             }));
+            ws.send(JSON.stringify({
+              t: msg.t,
+              y: 'r',
+              r: { id: fromNodeId, status: 'offer relayed' }
+            }));
             break;
           }
           case 'relay_answer': {
