@@ -96,72 +96,11 @@ export class DHT extends EventEmitter {
                         console.log('[DHT] Added peer:', nodeId, 'for room:', dc.label);
                     }
                     dc.addEventListener('message', (event) => {
-                        try {
-                            const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-                            if (msg && msg.type === 'relay_offer') {
-                                this._onRelayOffer(msg.from, msg.offer);
-                            } else if (msg && msg.type === 'relay_answer') {
-                                this._onRelayAnswer(msg.from, msg.answer);
-                            } else if (msg && msg.type === 'candidate') {
-                                this._onRelayCandidate(msg.from, msg.candidate);
-                            }
-                        } catch (e) {}
+                        //
                     });
                 }
             };
         }
-    }
-
-
-    _connectToTracker() {
-        if (this.trackerSocket) {
-            // Check if already connected
-            if (this.trackerSocket.readyState === WebSocket.OPEN) {
-                console.log('[DHT] Already connected to tracker');
-                return;
-            }
-        }
-        
-        this.trackerSocket = new WebSocket(this.trackerUrl);
-        
-        this.trackerSocket.onopen = () => {
-            console.log('[DHT] Connected to tracker');
-            this.emit('trackerConnected');
-            this.getTrackerPeers(this.nodeId);
-        };
-        
-        this.trackerSocket.onmessage = (event) => {
-            try {
-                const msg = JSON.parse(event.data);
-                this._handleTrackerMessage(msg);
-            } catch (e) {
-                console.error('[DHT] Error parsing tracker message:', e);
-            }
-        };
-        
-        this.trackerSocket.onclose = () => {
-            console.log('[DHT] Disconnected from tracker');
-            this.emit('trackerDisconnected');
-            this._scheduleTrackerReconnect();
-        };
-        
-        this.trackerSocket.onerror = (error) => {
-            console.error('[DHT] Tracker error:', error);
-            this.emit('trackerError', error);
-        };
-    }
-    
-    _scheduleTrackerReconnect() {
-        if (this.trackerReconnectInterval) return;
-        
-        this.trackerReconnectInterval = setInterval(() => {
-            if (!this.trackerSocket || this.trackerSocket.readyState === WebSocket.CLOSED) {
-                console.log('[DHT] Attempting to reconnect to tracker...');
-                this._connectToTracker();
-            } else {
-                this.trackerReconnectInterval = null;
-            }
-        }, 1000);
     }
 
     
@@ -176,7 +115,7 @@ export class DHT extends EventEmitter {
      * @param {string} infoHash
      * @returns {Promise<Array<{id: string}>>}
      */
-    getTrackerPeers(infoHash, peersCallback) {
+    getTrackerPeers(infoHash) {
         // Try tracker first
         const tryTracker = () => {
             return new Promise((resolve, reject) => {
@@ -189,11 +128,9 @@ export class DHT extends EventEmitter {
                         if (msg.q === 'answer_request') {
                             this.trackerSocket.removeEventListener('message', handler);
                             resolve(msg.a.nodes || []);
-                            peersCallback();
                         } else if (msg.q === 'offer_request') {
                             this.trackerSocket.removeEventListener('message', handler);
                             resolve(msg.a.peers || []);
-                            peersCallback();
                         } else if (msg.error) {
                             this.trackerSocket.removeEventListener('message', handler);
                             reject(new Error(msg.error));
@@ -239,37 +176,6 @@ export class DHT extends EventEmitter {
         }
     }
     
-    _handleTrackerPeers(infoHash, peers) {
-        // Add peers to routing table and infoHashPeers map
-        if (!this.infoHashPeers.has(infoHash)) {
-            this.infoHashPeers.set(infoHash, new Set());
-        }
-        
-        peers.forEach(peer => {
-            const peerInfo = {
-                nodeId: peer.id,
-                lastSeen: Date.now(),
-                // Add other peer info as needed
-            };
-            
-            this.infoHashPeers.get(infoHash).add(peerInfo);
-            this.addPeer(peerInfo);
-        });
-    }
-    
-    _handleTrackerSignal(fromNodeId, infoHash, signal) {
-        // Handle WebRTC signaling via tracker
-        if (signal.type === 'offer') {
-            this.webrtc.receiveAnswer(fromNodeId, signal)
-                .then(() => console.log('[DHT] WebRTC connection established via tracker'))
-                .catch(err => console.error('[DHT] WebRTC connection failed:', err));
-        } else if (signal.type === 'answer') {
-            this.webrtc.receiveAnswer(fromNodeId, signal);
-        } else if (signal.type === 'candidate') {
-            // Handle ICE candidate
-        }
-    }
-    
     announceToTracker(infoHash) {
         if (!this.trackerSocket || this.trackerSocket.readyState !== WebSocket.OPEN) {
             return false;
@@ -277,62 +183,6 @@ export class DHT extends EventEmitter {
         this.krpcQuery(this.nodeId, 'announce', { id: this.nodeId, info_hash: infoHash });
         return true;
     }
-    
-    sendSignalViaTracker(toNodeId, infoHash, signal) {
-        if (!this.trackerSocket || this.trackerSocket.readyState !== WebSocket.OPEN) {
-            return false;
-        }
-        
-        this.trackerSocket.send(JSON.stringify({
-            action: 'signal',
-            to: toNodeId,
-            from: this.nodeId,
-            infoHash,
-            data: signal
-        }));
-        
-        return true;
-    }
-
-    // --- Relay signaling message handlers ---
-    _onRelayOffer(fromNodeId, offer) {
-        // Application should handle this: e.g., call receiveOffer(offer) or show in UI
-        if (this.onRelayOffer) {
-            this.onRelayOffer(fromNodeId, offer);
-        } else {
-            // Default: log
-            console.log('[DHT] Received relay_offer from', fromNodeId, offer);
-        }
-    }
-
-    _onRelayAnswer(fromNodeId, answer) {
-        if (this.onRelayAnswer) {
-            this.onRelayAnswer(fromNodeId, answer);
-        } else {
-            console.log('[DHT] Received relay_answer from', fromNodeId, answer);
-        }
-    }
-
-    _onRelayCandidate(fromNodeId, candidate) {
-        if (this.onRelayCandidate) {
-            this.onRelayCandidate(fromNodeId, candidate);
-        } else {
-            console.log('[DHT] Received relay_candidate from', fromNodeId, candidate);
-        }
-    }
-    // --- Peer Discovery and Offer Forwarding ---
-    // Call this after connecting to a new peer to discover and connect to more peers
-    discoverAndRelayOffers(infoHash) {
-        // For each peer discovered via announce, relay an offer
-        for (const [peerId, peerInfo] of (this.routingTable.groups.group1.entries())) {
-            if (peerId !== this.nodeId) {
-                // Example: send offer (application should generate offer and call relayOffer)
-                // this.relayOffer(peerId, offer, cb);
-            }
-        }
-        // Repeat for group2 and group3 if desired
-    }
-
 
     /**
      * Setup PeerWireProtocol and data channel handlers for a peer connection.
@@ -349,7 +199,7 @@ export class DHT extends EventEmitter {
                     dc.send(buf);
                 } else {
                     // Optionally, queue or drop if not open
-                    // console.warn('Tried to send on closed datachannel');
+                    console.warn('Tried to send on closed datachannel');
                 }
             }
         );
@@ -470,6 +320,7 @@ export class DHT extends EventEmitter {
 
     // --- Piece Protocol Messaging (PWP) ---
     sendPieceMessage(toNodeId, type, infoHash, payload = {}) {
+        console.log('[DHT] Sending PWP message:', type, 'to', toNodeId, 'for infoHash', infoHash);
         const pwp = this._peerPWP.get(toNodeId);
         if (!pwp) return;
         switch (type) {
@@ -710,6 +561,8 @@ export class DHT extends EventEmitter {
     }
     // Request metadata from all known peers for an infoHash (BEP-9)
     requestMetadata(infoHash) {
+        console.log('[DHT] Requesting metadata for infoHash:', infoHash);
+        console.log('[DHT] Known peers:', this._peerPWP.entries());
         // Use extension handshake to find extId for ut_metadata (default 2)
         for (const [peerId, pwp] of this._peerPWP.entries()) {
             // Default extId 2 for ut_metadata
@@ -884,5 +737,57 @@ export class DHT extends EventEmitter {
         console.log("Derived Public Key:", publicKey);
         // Ensure nodeId is a Uint8Array (33 bytes)
         return toHex(publicKey.slice(0, 33));
+    }
+
+    // --- Tracker Connection ---
+    _connectToTracker() {
+        if (this.trackerSocket) {
+            // Check if already connected
+            if (this.trackerSocket.readyState === WebSocket.OPEN) {
+                console.log('[DHT] Already connected to tracker');
+                return;
+            }
+        }
+        
+        this.trackerSocket = new WebSocket(this.trackerUrl);
+        
+        this.trackerSocket.onopen = () => {
+            console.log('[DHT] Connected to tracker');
+            this.emit('trackerConnected');
+            this.getTrackerPeers(this.nodeId);
+        };
+        
+        this.trackerSocket.onmessage = (event) => {
+            try {
+                const msg = JSON.parse(event.data);
+                this._handleTrackerMessage(msg);
+            } catch (e) {
+                console.error('[DHT] Error parsing tracker message:', e);
+            }
+        };
+        
+        this.trackerSocket.onclose = () => {
+            console.log('[DHT] Disconnected from tracker');
+            this.emit('trackerDisconnected');
+            this._scheduleTrackerReconnect();
+        };
+        
+        this.trackerSocket.onerror = (error) => {
+            console.error('[DHT] Tracker error:', error);
+            this.emit('trackerError', error);
+        };
+    }
+    
+    _scheduleTrackerReconnect() {
+        if (this.trackerReconnectInterval) return;
+        
+        this.trackerReconnectInterval = setInterval(() => {
+            if (!this.trackerSocket || this.trackerSocket.readyState === WebSocket.CLOSED) {
+                console.log('[DHT] Attempting to reconnect to tracker...');
+                this._connectToTracker();
+            } else {
+                this.trackerReconnectInterval = null;
+            }
+        }, 1000);
     }
 }

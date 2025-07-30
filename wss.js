@@ -99,7 +99,7 @@ wss.on('connection', (ws, req) => {
     let msg;
     try {
       msg = JSON.parse(data);
-      console.log('[DHT] Received message:', msg);
+      console.log('[DHT] Received message:', msg.t);
     } catch (e) {
       ws.send(JSON.stringify({ error: 'Invalid JSON' }));
       return;

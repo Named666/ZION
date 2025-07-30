@@ -101,9 +101,8 @@ joinRoomBtn.onclick = async () => {
         setTimeout(() => {
             if (!currentRoomInfoHash) {
                 roomInfoHashDiv.textContent = 'Reconnecting to tracker...';
-                dht.getTrackerPeers(infoHash, () => {
-                    roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
-                });
+                dht.getTrackerPeers(infoHash);
+                roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
             }
         }, 1000);
     };
@@ -115,11 +114,8 @@ joinRoomBtn.onclick = async () => {
         roomInfoHashDiv.textContent = 'Joining room...';
         currentRoomInfoHash = infoHash;
 
-        dht.getTrackerPeers(infoHash, () => {
-            roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
-            console.log('Joined room:', infoHash);
-        });  
-
+        dht.getTrackerPeers(infoHash);
+        roomInfoHashDiv.innerHTML = `<b>Room infoHash:</b> <span style="font-family:monospace">${infoHash}</span>`;
     } catch (e) {
         roomInfoHashDiv.textContent = 'Error: ' + e.message;
     }
