@@ -99,7 +99,7 @@ wss.on('connection', (ws, req) => {
     let msg;
     try {
       msg = JSON.parse(data);
-      console.log('[DHT] Received message:', msg.t);
+      console.log('[DHT] Received message:', msg.t, msg.q);
     } catch (e) {
       ws.send(JSON.stringify({ error: 'Invalid JSON' }));
       return;
@@ -120,7 +120,7 @@ wss.on('connection', (ws, req) => {
           }
           case 'announce': {  
             if (!msg.a.id || !msg.a.info_hash) {
-              ws.send(JSON.stringify({ error: 'Missing id or infoHash' }));
+              ws.send(JSON.stringify({ error: `Missing id or infoHash ${JSON.stringify(msg)}` }));
               return;
             }
 

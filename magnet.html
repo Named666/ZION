@@ -8,7 +8,7 @@
   <h1>Create Torrent</h1>
   <form id="torrentForm">
     <label>Select files:
-      <input type="file" id="files" name="files" multiple webkitdirectory>
+      <input type="file" id="files" name="files" multiple>
     </label>
     <br>
     <label>Torrent name:
@@ -21,12 +21,22 @@
     <br>
     <button type="submit">Create Torrent</button>
   </form>
+  <hr>
+  <h2>Download Torrent</h2>
+  <form id="downloadForm">
+    <label>Magnet link:
+      <input type="text" id="magnetInput" name="magnetInput" size="80">
+    </label>
+    <button type="submit">Download</button>
+  </form>
+  <div id="downloadResult"></div>
   <div id="result"></div>
 
   <script type="module">
     import { createTorrent, DHT } from './index.js';
     const dht = new DHT(null, 'ws://localhost:8080');
 
+    // Create Torrent logic (unchanged)
     document.getElementById('torrentForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const filesInput = document.getElementById('files');
@@ -57,7 +67,34 @@
         <pre>${JSON.stringify(meta, null, 2)}</pre>
       `;
 
-      dht.torrentMetadata.set(info_hash)
+      if (!dht.torrentMetadata.has(info_hash)) {
+        console.log('Storing torrent metadata in DHT:', info_hash);
+        dht.torrentMetadata.set(info_hash, meta);
+        dht.announceToTracker(info_hash);
+      } else {
+        console.warn('Torrent metadata already exists for this info hash.');
+      }
+    });
+
+    // Download Torrent logic
+    document.getElementById('downloadForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const magnet = document.getElementById('magnetInput').value.trim();
+      if (!magnet) {
+        alert('Please enter a magnet link.');
+        return;
+      }
+      const downloadResult = document.getElementById('downloadResult');
+      downloadResult.textContent = 'Fetching metadata...';
+
+      try {
+        // Start the swarm and fetch metadata
+        dht.getTrackerPeers(magnet)
+        dht.requestMetadata(magnet); // null element: not streaming to video/audio
+
+      } catch (err) {
+        downloadResult.innerHTML = `<p style="color:red">Error: ${err}</p>`;
+      }
     });
   </script>
 </body>

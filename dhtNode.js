@@ -94,7 +94,7 @@ export class DHT extends EventEmitter {
                     }
                     if (!this.infoHashPeers[dc.label].has(nodeId)) {
                         this.infoHashPeers[dc.label].add(nodeId);
-                        console.log('[DHT] Added peer:', nodeId, 'for room:', dc.label);
+                        console.log('[DHT] Added peer:', nodeId, 'for:', dc.label);
                     }
                     dc.addEventListener('message', (event) => {
                         //
@@ -110,7 +110,12 @@ export class DHT extends EventEmitter {
      * @param {string} infoHash
      * @returns {Promise<Array<{id: string}>>}
      */
-    getTrackerPeers(infoHash) {
+    getTrackerPeers(info) {
+        if (!info || typeof info !== 'string' || !info.length) {
+            return Promise.reject(new Error('Invalid infoHash or metadata identifier'));
+        }
+        // Check if it's a magnet link or an info_hash using regex (info_hash is 66 hex chars, magnet link always has 'magnet' in the string)
+        const infoHash = info.startsWith('magnet:') ? info.split('&')[0].split('=')[1] : info;
         // Try tracker first
         const tryTracker = () => {
             return new Promise((resolve, reject) => {
@@ -266,6 +271,9 @@ export class DHT extends EventEmitter {
         // WebTorrent-style: returns a Torrent instance (or similar)
         if (!window.TorrentStreamer) {
             throw new Error('TorrentStreamer class not found. Make sure it is loaded globally or import it.');
+        }
+        if (!element || !(element instanceof HTMLElement)) {
+            throw new Error('Invalid target element for streaming.');
         }
         const torrent = new window.TorrentStreamer({
             magnet,
@@ -559,9 +567,8 @@ export class DHT extends EventEmitter {
         }
     }
     // Request metadata from all known peers for an infoHash (BEP-9)
-    requestMetadata(infoHash) {
-        console.log('[DHT] Requesting metadata for infoHash:', infoHash);
-        console.log('[DHT] Known peers:', this._peerPWP.entries());
+    requestMetadata(info_hash) {
+        console.log('[DHT] Requesting metadata for info_hash:', info_hash);
         // Use extension handshake to find extId for ut_metadata (default 2)
         for (const [peerId, pwp] of this._peerPWP.entries()) {
             // Default extId 2 for ut_metadata
