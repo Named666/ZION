@@ -2,10 +2,11 @@
 
 import { RoutingTable } from './routingTable.js';
 import { WebRTCManager } from './webrtc.js';
-import { bdecode, bencode, EventEmitter } from './utils.js';
+import { bdecode, bencode, EventEmitter, devlog } from './utils.js';
 import { KRPC } from './krpc.js';
 import { PeerWireProtocol, PWP_MSG } from './peerWireProtocol.js';
 import * as secp from './noble-secp256k1.js';
+import { parseMagnet } from './magnet.js';
 
 
 // DHT class: Custom EventEmitter-based, WebTorrent-style API
@@ -94,7 +95,7 @@ export class DHT extends EventEmitter {
                     }
                     if (!this.infoHashPeers[dc.label].has(nodeId)) {
                         this.infoHashPeers[dc.label].add(nodeId);
-                        console.log('[DHT] Added peer:', nodeId, 'for:', dc.label);
+                        devlog('[DHT] Added peer:', nodeId, 'for:', dc.label);
                     }
                     dc.addEventListener('message', (event) => {
                         //
@@ -111,12 +112,16 @@ export class DHT extends EventEmitter {
      * @returns {Promise<Array<{id: string}>>}
      */
     getTrackerPeers(info) {
-        if (!info || typeof info !== 'string' || !info.length) {
+        let infoHash = ''
+        // Check if it's a magnet link or an info_hash using regex (info_hash is 66 hex chars, magnet link always has 'magnet' in the string)
+        if (info.startsWith('magnet:')) {
+            infoHash = parseMagnet(info);
+            if (!infoHash) return Promise.reject(new Error('Invalid magnet link'));
+        } else if (/^[a-fA-F0-9]{66}$/.test(info)) {
+            infoHash = info;
+        } else {
             return Promise.reject(new Error('Invalid infoHash or metadata identifier'));
         }
-        // Check if it's a magnet link or an info_hash using regex (info_hash is 66 hex chars, magnet link always has 'magnet' in the string)
-        const infoHash = info.startsWith('magnet:') ? info.split('&')[0].split('=')[1] : info;
-        // Try tracker first
         const tryTracker = () => {
             return new Promise((resolve, reject) => {
                 if (!this.trackerSocket || this.trackerSocket.readyState !== 1) {
@@ -125,12 +130,9 @@ export class DHT extends EventEmitter {
                 const handler = (event) => {
                     try {
                         const msg = JSON.parse(event.data);
-                        if (msg.q === 'answer_request') {
+                        if (msg.q === 'announce' && msg.a && msg.a.info_hash === infoHash) {
                             this.trackerSocket.removeEventListener('message', handler);
-                            resolve(msg.a.nodes || []);
-                        } else if (msg.q === 'offer_request') {
-                            this.trackerSocket.removeEventListener('message', handler);
-                            resolve(msg.a.peers || []);
+                            resolve(msg.a.peers);
                         } else if (msg.error) {
                             this.trackerSocket.removeEventListener('message', handler);
                             reject(new Error(msg.error));
@@ -140,7 +142,7 @@ export class DHT extends EventEmitter {
                     }
                 };
                 this.trackerSocket.addEventListener('message', handler);
-                console.log('[DHT] Requesting peers from tracker for infoHash:', infoHash);
+                devlog('[DHT] Requesting peers from tracker for infoHash:', infoHash);
                 this.announceToTracker(infoHash);
             });
         };
@@ -172,7 +174,7 @@ export class DHT extends EventEmitter {
     }
     
     _handleTrackerMessage(msg) {
-        console.log('[DHT] Tracker message:', msg);
+        devlog('[DHT] Tracker message:', msg);
         if (msg.a && msg.a.id) {
             this.handleKRPC(msg.a.id, msg);
         } else if (msg.r && msg.r.id) {
@@ -193,7 +195,7 @@ export class DHT extends EventEmitter {
      * @private
      */
     _setupPeerConnection(nodeId, dc) {
-        console.log('[WebRTC] Setting up PeerWireProtocol for peer', nodeId);
+        devlog('[WebRTC] Setting up PeerWireProtocol for peer', nodeId);
         // Always use PeerWireProtocol for binary messages
         const peerPWP = new PeerWireProtocol(
             this.nodeId, // infoHash placeholder, will be set per torrent
@@ -236,7 +238,7 @@ export class DHT extends EventEmitter {
                 return;
             }
             if (isKRPC) {
-                console.log('[WebRTC] Received KRPC message:', msg);
+                devlog('[WebRTC] Received KRPC message:', msg);
                 this.handleKRPC(nodeId, msg);
             } else {
                 console.warn('[WebRTC] Received non-PWP message:', data);
@@ -327,7 +329,7 @@ export class DHT extends EventEmitter {
 
     // --- Piece Protocol Messaging (PWP) ---
     sendPieceMessage(toNodeId, type, infoHash, payload = {}) {
-        console.log('[DHT] Sending PWP message:', type, 'to', toNodeId, 'for infoHash', infoHash);
+        devlog('[DHT] Sending PWP message:', type, 'to', toNodeId, 'for infoHash', infoHash);
         const pwp = this._peerPWP.get(toNodeId);
         if (!pwp) return;
         switch (type) {
@@ -568,7 +570,7 @@ export class DHT extends EventEmitter {
     }
     // Request metadata from all known peers for an infoHash (BEP-9)
     requestMetadata(info_hash) {
-        console.log('[DHT] Requesting metadata for info_hash:', info_hash);
+        devlog('[DHT] Requesting metadata for info_hash:', info_hash);
         // Use extension handshake to find extId for ut_metadata (default 2)
         for (const [peerId, pwp] of this._peerPWP.entries()) {
             // Default extId 2 for ut_metadata
@@ -740,7 +742,7 @@ export class DHT extends EventEmitter {
     }
     _deriveNodeId(privateKey) {
         const publicKey = this._derivePublicKey(privateKey);
-        console.log("Derived Public Key:", publicKey);
+        devlog("Derived Public Key:", publicKey);
         // Ensure nodeId is a Uint8Array (33 bytes)
         return toHex(publicKey.slice(0, 33));
     }
@@ -750,7 +752,7 @@ export class DHT extends EventEmitter {
         if (this.trackerSocket) {
             // Check if already connected
             if (this.trackerSocket.readyState === WebSocket.OPEN) {
-                console.log('[DHT] Already connected to tracker');
+                devlog('[DHT] Already connected to tracker');
                 return;
             }
         }
@@ -758,7 +760,7 @@ export class DHT extends EventEmitter {
         this.trackerSocket = new WebSocket(this.trackerUrl);
         
         this.trackerSocket.onopen = () => {
-            console.log('[DHT] Connected to tracker');
+            devlog('[DHT] Connected to tracker');
             this.emit('trackerConnected');
             this.getTrackerPeers(this.nodeId);
         };
@@ -773,7 +775,7 @@ export class DHT extends EventEmitter {
         };
         
         this.trackerSocket.onclose = () => {
-            console.log('[DHT] Disconnected from tracker');
+            devlog('[DHT] Disconnected from tracker');
             this.emit('trackerDisconnected');
             this._scheduleTrackerReconnect();
         };
@@ -789,7 +791,7 @@ export class DHT extends EventEmitter {
         
         this.trackerReconnectInterval = setInterval(() => {
             if (!this.trackerSocket || this.trackerSocket.readyState === WebSocket.CLOSED) {
-                console.log('[DHT] Attempting to reconnect to tracker...');
+                devlog('[DHT] Attempting to reconnect to tracker...');
                 this._connectToTracker();
             } else {
                 this.trackerReconnectInterval = null;

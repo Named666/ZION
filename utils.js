@@ -233,3 +233,9 @@ export function fromHex(hex) {
     if (hex instanceof Uint8Array || Array.isArray(hex)) return new Uint8Array(hex);
     throw new Error('Unsupported type for fromHex');
 }
+
+export function devlog(...args) {
+  if (typeof window !== 'undefined' && window.devlogEnabled) {
+      console.log(...args);
+  }
+}

@@ -33,6 +33,7 @@
   <div id="result"></div>
 
   <script type="module">
+    window.devlogEnabled = true; // Enable dev logging
     import { createTorrent, DHT } from './index.js';
     const dht = new DHT(null, 'ws://localhost:8080');
 
@@ -89,8 +90,9 @@
 
       try {
         // Start the swarm and fetch metadata
-        dht.getTrackerPeers(magnet)
-        dht.requestMetadata(magnet); // null element: not streaming to video/audio
+        let peers = await dht.getTrackerPeers(magnet);
+
+        console.log('Peers for magnet:', magnet, peers);
 
       } catch (err) {
         downloadResult.innerHTML = `<p style="color:red">Error: ${err}</p>`;

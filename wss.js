@@ -5,6 +5,7 @@
 
 import WebSocket, { WebSocketServer } from 'ws';
 import { createServer } from 'http';
+import { devlog } from './utils.js';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
@@ -91,7 +92,7 @@ wss.on('connection', (ws, req) => {
     });
     return;
   }
-  console.log('[DHT] New WebSocket connection');
+  devlog('[DHT] New WebSocket connection');
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   
@@ -99,7 +100,7 @@ wss.on('connection', (ws, req) => {
     let msg;
     try {
       msg = JSON.parse(data);
-      console.log('[DHT] Received message:', msg.t, msg.q);
+      devlog('[DHT] Received message:', msg.t, msg.q);
     } catch (e) {
       ws.send(JSON.stringify({ error: 'Invalid JSON' }));
       return;
@@ -135,9 +136,9 @@ wss.on('connection', (ws, req) => {
               if (!Array.from(set).some(p => p.id === fromNodeId)) {
                 set.add(senderInfo);
                 statsChanged = true;
-                console.log(`[KRPC] Peer ${fromNodeId} announced for info_hash ${info_hash}`);
+                devlog(`[KRPC] Peer ${fromNodeId} announced for info_hash ${info_hash}`);
               } else {
-                console.log(`[KRPC] Peer ${fromNodeId} already exists for info_hash ${info_hash}`);
+                devlog(`[KRPC] Peer ${fromNodeId} already exists for info_hash ${info_hash}`);
               }
             }
             // Respond with current peer list (excluding self)
@@ -160,6 +161,16 @@ wss.on('connection', (ws, req) => {
                 }));
               }
             }
+            ws.send(JSON.stringify({
+              t: msg.t,
+              y: 'r',
+              q: 'announce',
+              a: {
+                id: fromNodeId,
+                info_hash: msg.a.info_hash,
+                peers: peerList.map(p => ({ id: p.id, ip: p.ip }))
+              }
+            }));
             break;
           }
           case 'relay_offer': {
@@ -238,7 +249,7 @@ wss.on('connection', (ws, req) => {
       } else if (msg.y === 'r' || msg.y === 'e') {
         // For responses/errors, you may want to route to the correct peer or handle callbacks
         // For now, just log them
-        console.log('[KRPC] Response/Error:', msg);
+        devlog('[KRPC] Response/Error:', msg);
       }
     } else {
       ws.send(JSON.stringify({ error: 'Unknown action' }));
@@ -292,7 +303,7 @@ setInterval(() => {
 }, 30000);
 
 server.listen(PORT, () => {
-  console.log(`WebSocket signaling server running on port ${PORT}`);
+  devlog(`WebSocket signaling server running on port ${PORT}`);
 });
 
 function cleanupPeer(ws) {

@@ -1,3 +1,9 @@
+// Parse a magnet URL and return the infohash (hex string, including any prefix)
+export function parseMagnet(magnetUrl) {
+  if (typeof magnetUrl !== 'string') return null;
+  const match = magnetUrl.match(/xt=urn:btih:([a-fA-F0-9]+)/);
+  return match ? match[1] : null;
+}
 // Create a DHT chat room: hash room name, add 1-byte prefix, and build minimal metadata
 export async function createRoom(roomName, opts = {}) {
   // Prefix 0x01 for chat room
@@ -110,7 +116,7 @@ export async function createTorrent(files, opts = {}, onProgress) {
   const pieceLength = opts.pieceLength || DEFAULT_PIECE_LENGTH;
   info['piece length'] = pieceLength;
 
-  const { pieces } = await buildPieces(files, pieceLength, onProgress);
+  const { pieces, length } = await buildPieces(files, pieceLength, onProgress);
   info.pieces = pieces.reduce((acc, h) => acc + String.fromCharCode(...h), '');
 
   const meta = {
