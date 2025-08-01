@@ -58,6 +58,7 @@ export class DHT extends EventEmitter {
 
         // --- Torrent InfoHash Peers ---
         this.infoHashPeers = new Map();
+
         // --- Piece State ---
         this.torrents = new Map();
         this.peerPieceMaps = new Map();
@@ -103,12 +104,6 @@ export class DHT extends EventEmitter {
         }
     }
 
-    
-    /**
-     * Retrieve the current peer list for a topic/content from the WebSocket tracker.
-     * @param {string} infoHash
-     * @returns {Promise<Array<{id: string}>>}
-     */
     /**
      * Retrieve the current peer list for a topic/content from the WebSocket tracker,
      * falling back to DHT KRPC announce if the tracker is unavailable or times out.
@@ -162,7 +157,11 @@ export class DHT extends EventEmitter {
         };
 
         return tryTracker().catch((e) => {
-            console.error('[DHT] Tracker request failed:', e);
+            try {
+                this._connectToTracker();
+            } catch (trackerError) {
+                console.error('[DHT] Tracker connection failed:', trackerError);
+            }
             return tryDHT();
         });
     }
@@ -228,6 +227,7 @@ export class DHT extends EventEmitter {
                     msg = JSON.parse(data);
                 }
             } catch (e) {
+                console.error('[WebRTC] Failed to parse message:', data, e);
                 return;
             }
             if (isKRPC) {
@@ -235,7 +235,6 @@ export class DHT extends EventEmitter {
                 this.handleKRPC(nodeId, msg);
             } else {
                 console.warn('[WebRTC] Received non-PWP message:', data);
-                this.handleKRPC(nodeId, data);
             }
         };
         // Only send handshake when channel is open

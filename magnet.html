@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Create Torrent</title>
+</head>
+<body>
+  <h1>Create Torrent</h1>
+  <form id="torrentForm">
+    <label>Select files:
+      <input type="file" id="files" name="files" multiple webkitdirectory>
+    </label>
+    <br>
+    <label>Torrent name:
+      <input type="text" id="name" name="name">
+    </label>
+    <br>
+    <label>Trackers (comma separated):
+      <input type="text" id="trackers" name="trackers">
+    </label>
+    <br>
+    <button type="submit">Create Torrent</button>
+  </form>
+  <div id="result"></div>
+
+  <script type="module">
+    import { createTorrent, DHT } from './index.js';
+    const dht = new DHT(null, 'ws://localhost:8080');
+
+    document.getElementById('torrentForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const filesInput = document.getElementById('files');
+      const name = document.getElementById('name').value;
+      const trackers = document.getElementById('trackers').value
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      const files = Array.from(filesInput.files);
+      if (!files.length) {
+        alert('Please select at least one file.');
+        return;
+      }
+
+      const opts = {};
+      if (name) opts.name = name;
+      if (trackers.length) opts.trackers = [trackers];
+
+      const { magnet, meta, info_hash } = await createTorrent(files, opts, (done, total) => {
+        document.getElementById('result').textContent = `Progress: ${((done/total)*100).toFixed(1)}%`;
+      });
+
+      document.getElementById('result').innerHTML = `
+        <p><strong>Magnet Link:</strong></p>
+        <textarea rows="3" cols="80" readonly>${magnet}</textarea>
+        <p><strong>Meta Info:</strong></p>
+        <pre>${JSON.stringify(meta, null, 2)}</pre>
+      `;
+
+      dht.torrentMetadata.set(info_hash)
+    });
+  </script>
+</body>
+</html>

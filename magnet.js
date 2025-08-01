@@ -96,7 +96,7 @@ async function buildPieces(files, pieceLength, onProgress) {
 }
 
 // main create-torrent
-async function createTorrent(files, opts = {}, onProgress) {
+export async function createTorrent(files, opts = {}, onProgress) {
   opts = {...opts};
   const name = opts.name || (files.length === 1 ? files[0].name : `File - ${Date.now()}`);
   const info = {};
@@ -107,8 +107,7 @@ async function createTorrent(files, opts = {}, onProgress) {
   const totalSize = files.reduce((a,f)=>a+f.size,0);
   // Set a default piece length of 1 MiB
   const DEFAULT_PIECE_LENGTH = 1 << 20; // 1 MiB
-  const pieceLength = opts.pieceLength ||
-    Math.min(DEFAULT_PIECE_LENGTH, opts.maxPieceLength || (4<<20));
+  const pieceLength = opts.pieceLength || DEFAULT_PIECE_LENGTH;
   info['piece length'] = pieceLength;
 
   const { pieces } = await buildPieces(files, pieceLength, onProgress);
@@ -122,8 +121,7 @@ async function createTorrent(files, opts = {}, onProgress) {
   };
   if (opts.comment) meta.comment = opts.comment;
   if (opts.trackers) {
-    meta.announce = opts.trackers[0][0];
-    meta['trackers'] = opts.trackers;
+    meta.trackers = opts.trackers;
   }
 
   const be = bencode(meta);
@@ -136,9 +134,9 @@ async function createTorrent(files, opts = {}, onProgress) {
   const paddedInfoHashBuf = new Uint8Array(1 + infoHashBuf.length);
   paddedInfoHashBuf[0] = prefix;
   paddedInfoHashBuf.set(infoHashBuf, 1);
-  const infoHash = Array.from(paddedInfoHashBuf).map(b=>b.toString(16).padStart(2,'0')).join('');
+  const info_hash = Array.from(paddedInfoHashBuf).map(b=>b.toString(16).padStart(2,'0')).join('');
   // Build magnet link with trackers (&tr=)
-  let magnet = `magnet:?xt=urn:btih:${infoHash}&dn=${encodeURIComponent(name)}`;
+  let magnet = `magnet:?xt=urn:btih:${info_hash}&dn=${encodeURIComponent(name)}`;
   let trackers = [];
   if (opts.trackers && Array.isArray(opts.trackers)) {
     trackers = opts.trackers.flat();
@@ -146,5 +144,5 @@ async function createTorrent(files, opts = {}, onProgress) {
       magnet += `&tr=${encodeURIComponent(tr)}`;
     }
   }
-  return { torrent: beBuf, infoHash, magnet, trackers };
+  return { torrent: beBuf, info_hash, magnet, trackers, meta };
 }

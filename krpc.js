@@ -66,12 +66,6 @@ export class KRPC {
                 case 'find_node':
                     this._krpcFindNode(fromNodeId, m);
                     break;
-                case 'get_peers':
-                    this._krpcGetPeers(fromNodeId, m);
-                    break;
-                case 'announce_peer':
-                    this._krpcAnnouncePeer(fromNodeId, m);
-                    break;
                 case 'announce':
                     this._krpcAnnounce(fromNodeId, m);
                     break;
@@ -114,7 +108,7 @@ export class KRPC {
             }
             // Prevent duplicate offers to same peer in short time
             if (!this._recentOffers) this._recentOffers = new Map();
-            const key = `${fromNodeId}:${id}`;
+            const key = `${id}`;
             const now = Date.now();
             if (this._recentOffers.has(key) && now - this._recentOffers.get(key) < 5000) {
                 console.log('[KRPC] Skipping duplicate offer request to', key);
@@ -147,7 +141,7 @@ export class KRPC {
             }
             // Prevent duplicate relay to same peer in short time
             if (!this._recentRelays) this._recentRelays = new Map();
-            const key = `${fromNodeId}:${id}`;
+            const key = `${id}`;
             const now = Date.now();
             if (this._recentRelays.has(key) && now - this._recentRelays.get(key) < 5000) {
                 console.log('[KRPC] Skipping duplicate relay_offer to', key);
@@ -168,7 +162,6 @@ export class KRPC {
 
     // Answer an offer request from a peer
     async _krpcAnswerRequest(fromNodeId, msg) {
-        console.log('[KRPC] Answer offer from:', fromNodeId);
         // validate, handle errors, retry
         try {
             const { id, offer } = msg.a || {};
@@ -335,7 +328,7 @@ export class KRPC {
                 });
             }
         } catch (e) {
-            console.error('[KRPC] Error in _krpcGetPeers:', e);
+            console.error('[KRPC] Error in _krpcAnnounce:', e);
         }
     }
 
@@ -357,7 +350,7 @@ export class KRPC {
             };
             this._krpcCallbacks.set(t, wrappedCb);
         }
-        this.sendKRPC(toNodeId, msg);
+        this.sendKRPC(msg.a.id, msg);
         return t;
     }
 }

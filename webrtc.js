@@ -2,14 +2,13 @@
 import { toBase64Url, fromBase64Url } from './utils.js';
 
 export class WebRTCManager {
-    constructor(nodeId, onDataChannel, onConnectionStateChange, tracker = null) {
+    constructor(nodeId, onDataChannel, onConnectionStateChange) {
         this.nodeId = nodeId;
         this.activeConnections = new Map(); // nodeId => RTCPeerConnection
         // Map: nodeId => Map<label, RTCDataChannel>
         this.dataChannels = new Map();
         this.onDataChannel = onDataChannel;
         this.onConnectionStateChange = onConnectionStateChange;
-        this.tracker = tracker; // Optional tracker for peer discovery
     }
 
     async createDataChannelForPeer(toNodeId, label = "chat") {
@@ -39,10 +38,8 @@ export class WebRTCManager {
             { urls: 'stun:stun1.l.google.com:19302' },
         ] });
         const dc = pc.createDataChannel(label);
-        // The offer is for a remote peer, but we don't know their nodeId yet. Use a temp key until answer is received.
-        // We'll store under a special key and re-map later if needed.
+        // The offer is for a remote peer and will be sent to them
         const tempKey = '__pending_offer__';
-        this._setupConnectionEvents(tempKey, pc, dc, label);
         const candidates = [];
         pc.onicecandidate = (event) => {
             if (event.candidate) candidates.push(event.candidate);
@@ -155,7 +152,6 @@ export class WebRTCManager {
                 return;
             }
             const onStateChange = () => {
-                console.log('[WebRTC] connectionStateChange', fromNodeId, pc.connectionState);
                 if (pc.connectionState === 'connected') {
                     pc.removeEventListener('connectionstatechange', onStateChange);
                     if (this.onConnectionStateChange) {
@@ -173,10 +169,11 @@ export class WebRTCManager {
     }
 
     async respondToOffer(offerBundle) {
-        const { id: fromNodeId, pubkey, signal, candidates: offerCandidates = [], label = "chat" } = offerBundle;
+        const { id: fromNodeId, signal, candidates: offerCandidates = [], label = "chat" } = offerBundle;
         const pc = new RTCPeerConnection({ iceServers: [
             { urls: 'stun:stun1.l.google.com:19302' },
         ] });
+        pc.nodeId = fromNodeId; // Store nodeId on the connection
         pc.ondatachannel = (event) => {
             const dc = event.channel;
             // Patch: set nodeId property on dataChannel for UI
@@ -196,14 +193,13 @@ export class WebRTCManager {
         };
         const offer = new RTCSessionDescription(JSON.parse(fromBase64Url(signal)));
         await pc.setRemoteDescription(offer);
-        console.log('[WebRTC] setRemoteDescription(offer) success for', fromNodeId, pc.remoteDescription);
         // Add offerer's ICE candidates after remote description
         for (const c of offerCandidates) {
             if (c && c.candidate) {
                 try {
                     await pc.addIceCandidate(new RTCIceCandidate(c));   
                 } catch (e) {
-                    // Ignore errors for end-of-candidates
+                    console.error('[WebRTC] addIceCandidate failed', c, e);
                 }
             }
         }
@@ -272,8 +268,7 @@ export class WebRTCManager {
                     dc.close();
                 }
             } else {
-                console.log('[WebRTC] Connection state change:', pc.nodeId || nodeId, pc.connectionState);
-                console.log('[WebRTC] Connection:', pc);
+                console.log('[WebRTC] Connection state change:', pc.nodeId || nodeId, pc.connectionState, pc);
             }
             if (this.onConnectionStateChange) {
                 this.onConnectionStateChange(nodeId, pc.connectionState);
@@ -316,15 +311,6 @@ export class WebRTCManager {
                 if (this.onConnectionStateChange) this.onConnectionStateChange(nodeId, 'failed');
             };
         }
-        pc.oniceconnectionstatechange = () => {
-            console.log('[WebRTC] ICE connection state change:', pc.nodeId || nodeId, pc.iceConnectionState);
-        };
-        pc.onsignalingstatechange = () => {
-            console.log('[WebRTC] Signaling state change:', pc.nodeId || nodeId, pc.signalingState);
-        };
-        pc.onicecandidateerror = (event) => {
-            console.error('[WebRTC] ICE candidate error:', event);
-        };
     }
 
     
