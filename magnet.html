@@ -53,7 +53,7 @@
         return;
       }
 
-      const opts = {};
+      const opts = {createdBy: dht.nodeId, private: false};
       if (name) opts.name = name;
       if (trackers.length) opts.trackers = [trackers];
 

@@ -117,7 +117,8 @@ export async function createTorrent(files, opts = {}, onProgress) {
   info['piece length'] = pieceLength;
 
   const { pieces, length } = await buildPieces(files, pieceLength, onProgress);
-  info.pieces = pieces.reduce((acc, h) => acc + String.fromCharCode(...h), '');
+  // Store pieces as a list of base64-encoded hashes
+  info.pieces = pieces.map(h => btoa(String.fromCharCode(...h)));
 
   const meta = {
     info,
