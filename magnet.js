@@ -141,9 +141,9 @@ export async function createTorrent(files, opts = {}, onProgress) {
   const paddedInfoHashBuf = new Uint8Array(1 + infoHashBuf.length);
   paddedInfoHashBuf[0] = prefix;
   paddedInfoHashBuf.set(infoHashBuf, 1);
-  const info_hash = Array.from(paddedInfoHashBuf).map(b=>b.toString(16).padStart(2,'0')).join('');
+  const infoHash = Array.from(paddedInfoHashBuf).map(b=>b.toString(16).padStart(2,'0')).join('');
   // Build magnet link with trackers (&tr=)
-  let magnet = `magnet:?xt=urn:btih:${info_hash}&dn=${encodeURIComponent(name)}`;
+  let magnet = `magnet:?xt=urn:btih:${infoHash}&dn=${encodeURIComponent(name)}`;
   let trackers = [];
   if (opts.trackers && Array.isArray(opts.trackers)) {
     trackers = opts.trackers.flat();
@@ -151,5 +151,5 @@ export async function createTorrent(files, opts = {}, onProgress) {
       magnet += `&tr=${encodeURIComponent(tr)}`;
     }
   }
-  return { torrent: beBuf, info_hash, magnet, trackers, meta };
+  return { torrent: beBuf, infoHash, magnet, trackers, meta };
 }

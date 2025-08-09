@@ -2,8 +2,9 @@
 // Minimal Peer Wire Protocol (PWP) implementation for ZION-Torrent
 // Handles handshake, choke/unchoke, interested, have, bitfield, request, piece, cancel, keep-alive
 
-// Custom ZION-Torrent handshake is 1 + 19 + 8 + 33 + 33 = 94 bytes
-const PWP_HANDSHAKE_LEN = 94;
+// Custom ZION-Torrent handshake layout: 1 + pstrlen(19) + 8 + 33 + 33 bytes
+// We’ll compute the total length dynamically from pstrlen for robustness.
+const ZION_PROTOCOL_STR = 'ZION protocol'; // 13 chars; we still use pstrlen=19 with NUL padding
 const PWP_HEADER_LEN = 4 + 1; // length + id
 const EXT_MSG_ID = 20; // Extension protocol message id
 
@@ -26,12 +27,6 @@ const logPWP = (...args) => {
         }
     } catch {}
     safeConsole('debug', PWP_TAG, ...args);
-};
-const toHexPreview = (u8, maxBytes = 8) => {
-    if (!u8 || !u8.length) return '∅';
-    const bytes = Array.from(u8.slice(0, maxBytes));
-    const hex = bytes.map(b => b.toString(16).padStart(2, '0')).join('');
-    return u8.length > maxBytes ? hex + '…' : hex;
 };
 const PWP_MSG_NAME = {
     0: 'CHOKE',
@@ -62,6 +57,28 @@ export const PWP_MSG = {
 };
 
 
+// --- Helpers: hex <-> bytes, normalization ---
+const hexToBytes = (hex) => {
+    if (hex instanceof Uint8Array) return hex;
+    if (typeof hex !== 'string') return new Uint8Array();
+    let s = hex.startsWith('0x') ? hex.slice(2) : hex;
+    if (s.length % 2 !== 0) s = '0' + s;
+    const out = new Uint8Array(s.length / 2);
+    for (let i = 0; i < out.length; i++) {
+        out[i] = parseInt(s.substr(i * 2, 2), 16);
+    }
+    return out;
+};
+
+const toBytes = (v) => {
+    if (v instanceof Uint8Array) return v;
+    if (v && v.buffer instanceof ArrayBuffer && typeof v.byteLength === 'number') return new Uint8Array(v);
+    if (typeof v === 'string') return hexToBytes(v);
+    return new Uint8Array();
+};
+
+const bytesToHex = (u8) => Array.from(u8 || []).map(b => b.toString(16).padStart(2, '0')).join('');
+
 export class PeerWireProtocol {
     // Send custom extension message to exchange full 33-byte infoHash/peerId
     sendFullIdExchange() {
@@ -72,7 +89,7 @@ export class PeerWireProtocol {
         payload[1] = this.infoHash.length; // length of infoHash (should be 33)
         payload.set(this.infoHash, 2);
         payload.set(this.peerId, 2 + this.infoHash.length);
-    logPWP('TX EXT fullIdExchange', { infoHash: toHexPreview(this.infoHash, 16), peerId: toHexPreview(this.peerId, 16) });
+    logPWP('TX EXT fullIdExchange', { infoHash: this.infoHash, peerId: this.peerId });
     this.sendMessage(PWP_MSG.EXT, payload);
     }
 
@@ -132,15 +149,15 @@ export class PeerWireProtocol {
         }
     }
     /**
-     * @param {Uint8Array} infoHash - 33 bytes
-     * @param {Uint8Array} peerId - 33 bytes
+     * @param {Uint8Array|string} infoHash - 33 bytes or hex string
+     * @param {Uint8Array|string} peerId - 33 bytes or hex string
      * @param {function(Uint8Array):void} sendFunc
      * @param {Uint8Array} [reserved] - 8 bytes for extension support
      */
     constructor(infoHash, peerId, sendFunc, reserved) {
         // Always use full 33-byte infoHash/peerId
-        this.infoHash = infoHash;
-        this.peerId = fromHex(peerId);
+        this.infoHash = toBytes(infoHash);
+        this.peerId = toBytes(peerId);
         this.send = sendFunc;
         this.buffer = new Uint8Array(0);
         this.choked = true;
@@ -152,21 +169,28 @@ export class PeerWireProtocol {
         this.extHandshake = null;
         this.lastSent = Date.now();
         this.lastReceived = Date.now();
-    logPWP('init', { infoHash: toHexPreview(this.infoHash, 16), peerId: toHexPreview(this.peerId, 16) });
+    logPWP('init', { infoHash: bytesToHex(this.infoHash), peerId: this.peerId });
     }
 
 
     // Send handshake (with reserved bytes, always 33 bytes for infoHash/peerId)
     sendHandshake() {
-        // Custom handshake: 19 + protocol + reserved + 33-byte infoHash + 33-byte peerId
-        const handshakeLen = 1 + 19 + 8 + 33 + 33;
+        // Custom handshake: 1 + pstrlen + reserved(8) + 33-byte infoHash + 33-byte peerId
+        const pstrlen = 19; // Keep 19 for wire-compat; string will be NUL-padded
+        const protoBytes = new TextEncoder().encode(ZION_PROTOCOL_STR);
+        const handshakeLen = 1 + pstrlen + 8 + 33 + 33;
         const buf = new Uint8Array(handshakeLen);
-        buf[0] = 19;
-        buf.set(new TextEncoder().encode('ZION protocol'), 1);
-        buf.set(this.reserved, 20);
-        buf.set(this.infoHash, 28);
-        buf.set(this.peerId, 61);
-    logPWP('TX handshake', { infoHash: toHexPreview(this.infoHash, 16), peerId: toHexPreview(this.peerId, 16) });
+        buf[0] = pstrlen;
+        // Write protocol string and leave remaining bytes (if any) as 0x00 padding
+        buf.set(protoBytes.slice(0, Math.min(protoBytes.length, pstrlen)), 1);
+        // Compute dynamic offsets from pstrlen
+        const reservedOff = 1 + pstrlen;
+        const infoHashOff = reservedOff + 8;
+        const peerIdOff = infoHashOff + 33;
+        buf.set(this.reserved, reservedOff);
+        buf.set(this.infoHash, infoHashOff);
+        buf.set(this.peerId, peerIdOff);
+    logPWP('TX handshake', { infoHash: bytesToHex(this.infoHash), peerId: this.peerId });
         this.send(buf);
         this.lastSent = Date.now();
     }
@@ -174,14 +198,21 @@ export class PeerWireProtocol {
 
     // Parse handshake (always 33 bytes for infoHash/peerId)
     static parseHandshake(buf) {
-        // Custom handshake: 19 + protocol + reserved + 33-byte infoHash + 33-byte peerId
-        if (buf.length < 1 + 19 + 8 + 33 + 33) return null;
+        if (buf.length < 1) return null;
         const pstrlen = buf[0];
-        const protocol = new TextDecoder().decode(buf.slice(1, 1 + pstrlen));
-        if (protocol !== 'ZION protocol') return null;
-        const reserved = buf.slice(20, 28);
-        const infoHash = buf.slice(28, 61); // 33 bytes
-        const peerId = buf.slice(61, 94);   // 33 bytes
+        const totalLen = 1 + pstrlen + 8 + 33 + 33;
+        if (buf.length < totalLen) return null;
+        const rawProto = buf.slice(1, 1 + pstrlen);
+        let protocol = new TextDecoder().decode(rawProto);
+        // Accept NUL-padded protocol string, compare after trimming trailing NULs
+        protocol = protocol.replace(/\x00+$/g, '');
+        if (protocol !== ZION_PROTOCOL_STR) return null;
+        const reservedOff = 1 + pstrlen;
+        const infoHashOff = reservedOff + 8;
+        const peerIdOff = infoHashOff + 33;
+        const reserved = buf.slice(reservedOff, reservedOff + 8);
+        const infoHash = buf.slice(infoHashOff, infoHashOff + 33);
+        const peerId = buf.slice(peerIdOff, peerIdOff + 33);
         return { infoHash, peerId, reserved };
     }
 
@@ -270,21 +301,27 @@ export class PeerWireProtocol {
 
     // Handle incoming data (append to buffer, parse messages)
     receiveData(data, onMessage) {
+        logPWP('RX data', `${data}`);
         // Concatenate buffer
         let buf = new Uint8Array(this.buffer.length + data.length);
         buf.set(this.buffer, 0);
         buf.set(data, this.buffer.length);
         let offset = 0;
         while (offset < buf.length) {
+            console.assert(buf instanceof Uint8Array, 'Buffer must be Uint8Array');
             // Handshake
-            if (buf.length - offset >= PWP_HANDSHAKE_LEN && buf[offset] === 19) {
-                const hs = PeerWireProtocol.parseHandshake(buf.slice(offset, offset + PWP_HANDSHAKE_LEN));
-                if (hs) {
-                    logPWP('RX handshake', { infoHash: toHexPreview(hs.infoHash, 16), peerId: toHexPreview(hs.peerId, 16) });
-                    onMessage({ type: 'handshake', ...hs });
-                    offset += PWP_HANDSHAKE_LEN;
-                    this.lastReceived = Date.now();
-                    continue;
+            if (buf.length - offset >= 1) {
+                const pstrlen = buf[offset];
+                const totalLen = 1 + pstrlen + 8 + 33 + 33;
+                if (buf.length - offset >= totalLen) {
+                    const hs = PeerWireProtocol.parseHandshake(buf.slice(offset, offset + totalLen));
+                    if (hs) {
+                        logPWP('RX handshake', { infoHash: bytesToHex(hs.infoHash), peerId: hs.peerId });
+                        onMessage({ type: 'handshake', ...hs });
+                        offset += totalLen;
+                        this.lastReceived = Date.now();
+                        continue;
+                    }
                 }
             }
             // Keep-alive or message

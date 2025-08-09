@@ -80,15 +80,12 @@ export class DHT extends EventEmitter {
             this.webrtc.onDataChannel = (nodeId, dc) => {
                 if (origOnDataChannel) origOnDataChannel(nodeId, dc, dc.label);
                 if (dc) {
-                    // Ensure infoHashPeers uses Map<string, Set<string>> consistently
-                    const label = dc.label;
-                    if (!this.infoHashPeers.has(label)) {
-                        this.infoHashPeers.set(label, new Set());
+                    if (!this.infoHashPeers[dc.label]) {
+                        this.infoHashPeers[dc.label] = new Set();
                     }
-                    const set = this.infoHashPeers.get(label);
-                    if (!set.has(nodeId)) {
-                        set.add(nodeId);
-                        devlog('[DHT] Added peer:', nodeId, 'for:', label);
+                    if (!this.infoHashPeers[dc.label].has(nodeId)) {
+                        this.infoHashPeers[dc.label].add(nodeId);
+                        devlog('[DHT] Added peer:', nodeId, 'for:', dc.label);
                     }
                     dc.addEventListener('message', (event) => {
                         //
@@ -142,7 +139,7 @@ export class DHT extends EventEmitter {
      */
     getTrackerPeers(info) {
         let infoHash = ''
-        // Check if it's a magnet link or an info_hash using regex (info_hash is 66 hex chars, magnet link always has 'magnet' in the string)
+        // Check if it's a magnet link or an infoHash using regex (infoHash is 66 hex chars, magnet link always has 'magnet' in the string)
         if (info.startsWith('magnet:')) {
             infoHash = parseMagnet(info);
             if (!infoHash) return Promise.reject(new Error('Invalid magnet link'));
@@ -159,7 +156,7 @@ export class DHT extends EventEmitter {
                 const handler = (event) => {
                     try {
                         const msg = JSON.parse(event.data);
-                        if (msg.q === 'announce' && msg.a && msg.a.info_hash === infoHash) {
+                        if (msg.q === 'announce' && msg.a && msg.a.infoHash === infoHash) {
                             this.trackerSocket.removeEventListener('message', handler);
                             resolve(msg.a.peers);
                         } else if (msg.error) {
@@ -180,7 +177,7 @@ export class DHT extends EventEmitter {
         const tryDHT = () => {
             return new Promise((resolve, reject) => {
                 // Use our own nodeId as the target for announce
-                this.krpcQuery(this.nodeId, 'announce', { id: this.nodeId, info_hash: infoHash }, (resp) => {
+                this.krpcQuery(this.nodeId, 'announce', { id: this.nodeId, infoHash: infoHash }, (resp) => {
                     if (resp && resp.r && Array.isArray(resp.r.values)) {
                         resolve(resp.r.values);
                     } else {
@@ -215,7 +212,7 @@ export class DHT extends EventEmitter {
         if (!this.trackerSocket || this.trackerSocket.readyState !== WebSocket.OPEN) {
             return false;
         }
-        this.krpcQuery(this.nodeId, 'announce', { id: this.nodeId, info_hash: infoHash });
+        this.krpcQuery(this.nodeId, 'announce', { id: this.nodeId, infoHash: infoHash });
         return true;
     }
 
@@ -223,11 +220,11 @@ export class DHT extends EventEmitter {
      * Setup PeerWireProtocol and data channel handlers for a peer connection.
      * @private
      */
-    _setupPeerConnection(nodeId, dc) {
-        devlog('[WebRTC] Setting up PeerWireProtocol for peer', nodeId);
+    _setupPeerConnection(infoHash, dc) {
+        devlog('[WebRTC] Setting up PeerWireProtocol for peer', dc);
         // Always use PeerWireProtocol for binary messages
         const peerPWP = new PeerWireProtocol(
-            this.nodeId, // infoHash placeholder, will be set per torrent
+            infoHash, // infoHash placeholder, will be set per torrent
             nodeId, // peerId
             (buf) => {
                 if (dc.readyState === 'open') {
@@ -238,7 +235,7 @@ export class DHT extends EventEmitter {
                 }
             }
         );
-        this._peerPWP.set(nodeId, peerPWP);
+        this._peerPWP.set(infoHash, peerPWP);
 
         dc.onmessage = (event) => {
             let data = event.data;
@@ -580,8 +577,8 @@ export class DHT extends EventEmitter {
         }
     }
     // Request metadata from all known peers for an infoHash (BEP-9)
-    requestMetadata(info_hash) {
-        devlog('[DHT] Requesting metadata for info_hash:', info_hash);
+    requestMetadata(infoHash) {
+        devlog('[DHT] Requesting metadata for infoHash:', infoHash);
         // Use extension handshake to find extId for ut_metadata (default 2)
         for (const [peerId, pwp] of this._peerPWP.entries()) {
             // Default extId 2 for ut_metadata
@@ -591,7 +588,7 @@ export class DHT extends EventEmitter {
             const pieceLength = 16384;
             const numPieces = size ? Math.ceil(size / pieceLength) : 1;
             for (let i = 0; i < numPieces; i++) {
-                this.sendPieceMessage(peerId, 'metadata_request', info_hash, { pieceIndex: i });
+                this.sendPieceMessage(peerId, 'metadata_request', infoHash, { pieceIndex: i });
             }
         }
     }
@@ -631,9 +628,9 @@ export class DHT extends EventEmitter {
             ? Array.from(this.infoHashPeers.get(infoHash))
             : [];
         const peerMap = this.peerPieceMaps.get(infoHash);
-        for (const peerId of allPeers) {
-            if (!peerMap.has(peerId)) {
-                peerMap.set(peerId, null); // bitfield unknown
+        for (const peer of allPeers) {
+            if (!peerMap.has(peer.nodeId)) {
+                peerMap.set(peer.nodeId, null); // bitfield unknown
             }
             this.addPeer(peer);
         }

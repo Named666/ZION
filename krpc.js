@@ -99,7 +99,7 @@ export class KRPC {
         // validate input, handle errors, retry if needed
         try {
             devlog('[KRPC] Offer request from:', fromNodeId);
-            const { id, info_hash } = msg.a || {};
+            const { id, infoHash } = msg.a || {};
             if (!id) {
                 console.warn('[KRPC] Offer request missing target:', msg);
                 return;
@@ -114,7 +114,7 @@ export class KRPC {
             }
             this._recentOffers.set(key, now);
             // Create an offer bundle
-            const offer = await this.dht.createOfferBundle(info_hash);
+            const offer = await this.dht.createOfferBundle(infoHash);
             this.krpcQuery(fromNodeId, 'relay_offer', {
                 id,
                 offer
@@ -277,21 +277,21 @@ export class KRPC {
     }
 
     _krpcAnnounce(fromNodeId, msg) {
-        // handle missing info_hash, deduplicate, retry
+        // handle missing infoHash, deduplicate, retry
         try {
-            const info_hash = msg.a && msg.a.info_hash;
-            if (!info_hash) {
-                console.warn('[KRPC] announce missing info_hash:', msg);
+            const infoHash = msg.a && msg.a.infoHash;
+            if (!infoHash) {
+                console.warn('[KRPC] announce missing infoHash:', msg);
                 return;
             }
             let values = [];
-            if (this.dht.infoHashPeers[info_hash]) {
-                values = Array.from(this.dht.infoHashPeers[info_hash]).map(id => ({ id }));
+            if (this.dht.infoHashPeers[infoHash]) {
+                values = Array.from(this.dht.infoHashPeers[infoHash]).map(id => ({ id }));
                 // Exclude fromNodeId to prevent self-announcement
                 values = values.filter(v => v.id !== fromNodeId);
             }
             if (values.length > 0) {
-                devlog('[KRPC] Returning peers for info_hash:', info_hash);
+                devlog('[KRPC] Returning peers for infoHash:', infoHash);
                 // Request offers from peers that share the infoHash
                 values.forEach(peer => {
                     // Prevent duplicate offer requests
@@ -306,7 +306,7 @@ export class KRPC {
                         t: msg.t,
                         y: 'q',
                         q: 'offer_request',
-                        a: { info_hash, target: fromNodeId }
+                        a: { infoHash, target: fromNodeId }
                     });
                 });
                 this.sendKRPC(fromNodeId, {
@@ -315,8 +315,8 @@ export class KRPC {
                     r: { id: this.dht.nodeId, values }
                 });
             } else {
-                devlog('[KRPC] No peers found for info_hash:', info_hash);
-                const nodes = this.dht.getParallelHops(info_hash, 8).map(p => ({
+                devlog('[KRPC] No peers found for infoHash:', infoHash);
+                const nodes = this.dht.getParallelHops(infoHash, 8).map(p => ({
                     id: p.nodeId,
                 }));
                 this.sendKRPC(fromNodeId, {

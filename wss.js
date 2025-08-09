@@ -120,33 +120,33 @@ wss.on('connection', (ws, req) => {
             break;
           }
           case 'announce': {  
-            if (!msg.a.id || !msg.a.info_hash) {
+            if (!msg.a.id || !msg.a.infoHash) {
               ws.send(JSON.stringify({ error: `Missing id or infoHash ${JSON.stringify(msg)}` }));
               return;
             }
 
-            if (!infoHashes.has(msg.a.info_hash)) {
-              infoHashes.set(msg.a.info_hash, new Set());
+            if (!infoHashes.has(msg.a.infoHash)) {
+              infoHashes.set(msg.a.infoHash, new Set());
             }
             // Accept announce and add to infoHashes
-            const info_hash = msg.a && msg.a.info_hash;
-            if (info_hash && senderInfo) {
-              const set = infoHashes.get(info_hash);
+            const infoHash = msg.a && msg.a.infoHash;
+            if (infoHash && senderInfo) {
+              const set = infoHashes.get(infoHash);
               // check of peer already exists by id
               if (!Array.from(set).some(p => p.id === fromNodeId)) {
                 set.add(senderInfo);
                 statsChanged = true;
-                devlog(`[KRPC] Peer ${fromNodeId} announced for info_hash ${info_hash}`);
+                devlog(`[KRPC] Peer ${fromNodeId} announced for infoHash ${infoHash}`);
               } else {
-                devlog(`[KRPC] Peer ${fromNodeId} already exists for info_hash ${info_hash}`);
+                devlog(`[KRPC] Peer ${fromNodeId} already exists for infoHash ${infoHash}`);
               }
             }
             // Respond with current peer list (excluding self)
-            const peerList = Array.from(infoHashes.get(info_hash) || [])
+            const peerList = Array.from(infoHashes.get(infoHash) || [])
               .filter(p => p.id !== fromNodeId) // Exclude self
 
             for (let peer of peerList) {
-              if (peer.ws.readyState === WebSocket.OPEN && infoHashes.has(msg.a.info_hash)) {
+              if (peer.ws.readyState === WebSocket.OPEN && infoHashes.has(msg.a.infoHash)) {
 
                 // krpc format 
                 peer.ws.send(JSON.stringify({
@@ -155,7 +155,7 @@ wss.on('connection', (ws, req) => {
                   q: 'offer_request',
                   a: {
                     id: msg.a.id,
-                    info_hash: msg.a.info_hash,
+                    infoHash: msg.a.infoHash,
                   }
                   
                 }));
@@ -167,7 +167,7 @@ wss.on('connection', (ws, req) => {
               q: 'announce',
               a: {
                 id: fromNodeId,
-                info_hash: msg.a.info_hash,
+                infoHash: msg.a.infoHash,
                 peers: peerList.map(p => ({ id: p.id, ip: p.ip }))
               }
             }));

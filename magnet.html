@@ -126,8 +126,6 @@
         let peers = await dht.getTrackerPeers(magnet);
         console.log('Got peers for magnet:', magnet, peers);
         let info_hash = parseMagnet(magnet);
-        // Request metadata from peers
-        dht.requestMetadata(info_hash);
 
       } catch (err) {
         downloadResult.innerHTML = `<p style="color:red">Error: ${err}</p>`;
