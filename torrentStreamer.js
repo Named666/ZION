@@ -321,4 +321,4 @@ export class TorrentStreamer {
 }
 
 // Usage example (in your app):
-// new TorrentStreamer({ magnet: 'magnet://...', element: document.getElementById('torrent'), node: existingNodeInstance });
+// new TorrentStreamer({ magnet: 'magnet://...', element: document.getElementById('torrent') });

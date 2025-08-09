@@ -11,18 +11,8 @@ import { parseMagnet } from './magnet.js';
 
 // DHT class: Custom EventEmitter-based, WebTorrent-style API
 export class DHT extends EventEmitter {
-    /**
-     * Set the current playback position (relative piece index) for a given infoHash.
-     * Used to prioritize piece requests near playback.
-     * @param {string} infoHash
-     * @param {number} relIndex
-     */
-    setPlaybackPosition(infoHash, relIndex) {
-        if (!this._playbackPositions) this._playbackPositions = new Map();
-        this._playbackPositions.set(infoHash, relIndex);
-    }
 
-        /**
+    /**
      * @param {Uint8Array|null} privateKey
      * @param {string|null} trackerUrl - Optional WebSocket tracker URL
      * @param {function(string, string):void} onConnectionStateChange - Callback for connection state changes
@@ -90,12 +80,15 @@ export class DHT extends EventEmitter {
             this.webrtc.onDataChannel = (nodeId, dc) => {
                 if (origOnDataChannel) origOnDataChannel(nodeId, dc, dc.label);
                 if (dc) {
-                    if (!this.infoHashPeers[dc.label]) {
-                        this.infoHashPeers[dc.label] = new Set();
+                    // Ensure infoHashPeers uses Map<string, Set<string>> consistently
+                    const label = dc.label;
+                    if (!this.infoHashPeers.has(label)) {
+                        this.infoHashPeers.set(label, new Set());
                     }
-                    if (!this.infoHashPeers[dc.label].has(nodeId)) {
-                        this.infoHashPeers[dc.label].add(nodeId);
-                        devlog('[DHT] Added peer:', nodeId, 'for:', dc.label);
+                    const set = this.infoHashPeers.get(label);
+                    if (!set.has(nodeId)) {
+                        set.add(nodeId);
+                        devlog('[DHT] Added peer:', nodeId, 'for:', label);
                     }
                     dc.addEventListener('message', (event) => {
                         //
@@ -104,6 +97,42 @@ export class DHT extends EventEmitter {
             };
         }
     }
+    
+    // --- Peer Management ---
+    addPeer(peerInfo) {
+        this.routingTable.addPeer(peerInfo);
+        this.emit('peer', peerInfo);
+    }
+    removePeer(nodeId) {
+        this.routingTable.removePeer(nodeId);
+        this.emit('peerLost', nodeId);
+    }
+    updateClusters() {
+        this.routingTable.updateClusters();
+    }
+    findNextHop(targetId) {
+        return this.routingTable.findNextHop(targetId);
+    }
+    getParallelHops(targetId, p = 3) {
+        return this.routingTable.getParallelHops(targetId, p);
+    }
+    evictStaleEntries(maxAgeMs = 60000) {
+        this.routingTable.evictStaleEntries(maxAgeMs);
+    }
+    reactiveCacheUpdate(peerInfo) {
+        peerInfo.lastSeen = Date.now();
+        this.addPeer(peerInfo);
+    }
+    
+
+    // --- Messaging ---
+    sendMessage(toNodeId, message) {
+        this.webrtc.sendMessage(toNodeId, message);
+    }
+    broadcast(message) {
+        this.webrtc.broadcast(message);
+    }
+
 
     /**
      * Retrieve the current peer list for a topic/content from the WebSocket tracker,
@@ -291,40 +320,22 @@ export class DHT extends EventEmitter {
         return torrent;
     }
 
-    // --- Peer Management ---
-    addPeer(peerInfo) {
-        this.routingTable.addPeer(peerInfo);
-        this.emit('peer', peerInfo);
-    }
-    removePeer(nodeId) {
-        this.routingTable.removePeer(nodeId);
-        this.emit('peerLost', nodeId);
-    }
-    updateClusters() {
-        this.routingTable.updateClusters();
-    }
-    findNextHop(targetId) {
-        return this.routingTable.findNextHop(targetId);
-    }
-    getParallelHops(targetId, p = 3) {
-        return this.routingTable.getParallelHops(targetId, p);
-    }
-    evictStaleEntries(maxAgeMs = 60000) {
-        this.routingTable.evictStaleEntries(maxAgeMs);
-    }
-    reactiveCacheUpdate(peerInfo) {
-        peerInfo.lastSeen = Date.now();
-        this.addPeer(peerInfo);
+    /**
+     * Set the current playback position (relative piece index) for a given infoHash.
+     * Used to prioritize piece requests near playback.
+     * @param {string} infoHash
+     * @param {number} relIndex
+     */
+    setPlaybackPosition(infoHash, relIndex) {
+        if (!this._playbackPositions) this._playbackPositions = new Map();
+        this._playbackPositions.set(infoHash, relIndex);
     }
 
-
-    // --- Messaging ---
-    sendMessage(toNodeId, message) {
-        this.webrtc.sendMessage(toNodeId, message);
-    }
-    broadcast(message) {
-        this.webrtc.broadcast(message);
-    }
+        /**
+     * @param {Uint8Array|null} privateKey
+     * @param {string|null} trackerUrl - Optional WebSocket tracker URL
+     * @param {function(string, string):void} onConnectionStateChange - Callback for connection state changes
+     */
 
 
     // --- Piece Protocol Messaging (PWP) ---
@@ -620,9 +631,9 @@ export class DHT extends EventEmitter {
             ? Array.from(this.infoHashPeers.get(infoHash))
             : [];
         const peerMap = this.peerPieceMaps.get(infoHash);
-        for (const peer of allPeers) {
-            if (!peerMap.has(peer.nodeId)) {
-                peerMap.set(peer.nodeId, null); // bitfield unknown
+        for (const peerId of allPeers) {
+            if (!peerMap.has(peerId)) {
+                peerMap.set(peerId, null); // bitfield unknown
             }
             this.addPeer(peer);
         }
