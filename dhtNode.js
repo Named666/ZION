@@ -441,7 +441,7 @@ export class DHT extends EventEmitter {
                     blockInfo.blocks.set(msg.begin, blockBuf);
                     blockInfo.total += blockBuf.length;
                     // Assume piece length is known (e.g. from metadata)
-                    const pieceLength = torrent.pieceLength || (torrent.bitfield ? torrent.bitfield.length : 0);
+                    const pieceLength = torrent.pieceLength;
                     let received = 0;
                     for (const b of blockInfo.blocks.values()) received += b.length;
                     if (received >= pieceLength) {
@@ -580,7 +580,7 @@ export class DHT extends EventEmitter {
             const pieceLength = 16384;
             const numPieces = size ? Math.ceil(size / pieceLength) : 1;
             for (let i = 0; i < numPieces; i++) {
-                this.sendPieceMessage(peerId, 'metadata_request', infoHash, { pieceIndex: i });
+                this.sendPieceMessage(peerId, 'metadata_request', info_hash, { pieceIndex: i });
             }
         }
     }
@@ -604,12 +604,13 @@ export class DHT extends EventEmitter {
     }
     // --- Swarm Coordination ---
     // Call this when starting a download or after connecting to a peer
-    startSwarm(infoHash, totalPieces) {
+    startSwarm(infoHash, totalPieces, pieceLength) {
         if (!this.torrents.has(infoHash)) {
             this.torrents.set(infoHash, {
                 bitfield: new Uint8Array(totalPieces),
                 pieces: new Map(),
-                totalPieces
+                totalPieces,
+                pieceLength
             });
         }
         if (!this.peerPieceMaps.has(infoHash)) this.peerPieceMaps.set(infoHash, new Map());
@@ -632,7 +633,6 @@ export class DHT extends EventEmitter {
                 bitfield: Array.from(this.torrents.get(infoHash).bitfield)
             });
         }
-                    if (torrent.requestedPieces) torrent.requestedPieces.delete(pieceIndex);
     }
 
     // Improved: Request missing pieces asynchronously, track in-flight requests, and limit concurrency, with priority queue

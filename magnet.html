@@ -34,7 +34,7 @@
 
   <script type="module">
     window.devlogEnabled = true; // Enable dev logging
-    import { createTorrent, DHT } from './index.js';
+    import { createTorrent, DHT, parseMagnet } from './index.js';
     const dht = new DHT(null, 'ws://localhost:8080');
 
     // Create Torrent logic (unchanged)
@@ -86,16 +86,52 @@
         return;
       }
       const downloadResult = document.getElementById('downloadResult');
-      downloadResult.textContent = 'Fetching metadata...';
+      downloadResult.innerHTML = 'Fetching metadata...';
 
       try {
-        // Start the swarm and fetch metadata
-        let peers = await dht.getTrackerPeers(magnet);
+        downloadResult.innerHTML = `Fetching metadata for ${magnet}...`;
 
-        console.log('Peers for magnet:', magnet, peers);
+
+        dht.on('metadata', (hash, meta) => {
+          const fileInfo = meta.parsed.info.files ? meta.parsed.info.files[0] : { path: [meta.parsed.info.name], length: meta.parsed.info.length };
+          const fileName = fileInfo.path.join('/');
+          const totalPieces = meta.parsed.info.pieces.length / 20;
+          const pieceLength = meta.parsed.info['piece length'];
+
+          downloadResult.innerHTML = `Metadata received for ${fileName}. Starting download...`;
+          
+          const pieces = [];
+          let downloadedPieces = 0;
+
+          dht.on('download', (index, data, total) => {
+            pieces[index] = data;
+            downloadedPieces++;
+            const progress = ((downloadedPieces / totalPieces) * 100).toFixed(1);
+            downloadResult.innerHTML = `Downloading ${fileName}... ${progress}%`;
+          });
+
+          dht.on('done', (hash) => {
+            downloadResult.innerHTML = `Download complete for ${fileName}. Assembling file...`;
+            const fileBlob = new Blob(pieces);
+            const url = URL.createObjectURL(fileBlob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            a.textContent = `Download ${fileName}`;
+            downloadResult.appendChild(document.createElement('br'));
+            downloadResult.appendChild(a);
+          });
+        });
+
+        let peers = await dht.getTrackerPeers(magnet);
+        console.log('Got peers for magnet:', magnet, peers);
+        let info_hash = parseMagnet(magnet);
+        // Request metadata from peers
+        dht.requestMetadata(info_hash);
 
       } catch (err) {
         downloadResult.innerHTML = `<p style="color:red">Error: ${err}</p>`;
+        console.error(err);
       }
     });
   </script>
