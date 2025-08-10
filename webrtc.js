@@ -1,5 +1,5 @@
 // webrtc.js
-import { toBase64Url, fromBase64Url } from './utils.js';
+import { toBase64Url, fromBase64Url, devlog } from './utils.js';
 
 export class WebRTCManager {
     constructor(nodeId, onDataChannel, onConnectionStateChange) {
@@ -48,7 +48,6 @@ export class WebRTCManager {
         await pc.setLocalDescription(offer);
         await this._waitForIce(pc);
         this._storeConnection(tempKey, pc, dc, label);
-        console.log(pc.localDescription)
         return {
             id: this.nodeId,
             signal: toBase64Url(JSON.stringify(pc.localDescription)),
@@ -147,7 +146,7 @@ export class WebRTCManager {
         // Wait for connection state to become 'connected' or a failure state
         return new Promise((resolve) => {
             if (pc.connectionState === 'connected') {
-                console.log('[WebRTC] Connection already connected for', fromNodeId);
+                devlog('[WebRTC] Connection already connected for', fromNodeId);
                 resolve(true);
                 return;
             }
@@ -268,7 +267,7 @@ export class WebRTCManager {
                     dc.close();
                 }
             } else {
-                console.log('[WebRTC] Connection state change:', pc.nodeId || nodeId, pc.connectionState, pc);
+                devlog('[WebRTC] Connection state change:', pc.nodeId || nodeId, pc.connectionState, pc);
             }
             if (this.onConnectionStateChange) {
                 this.onConnectionStateChange(nodeId, pc.connectionState);
@@ -289,7 +288,7 @@ export class WebRTCManager {
                 };
             }
             dc.onclose = () => {
-                console.log('[WebRTC] DataChannel closed for', nodeId, label);
+                devlog('[WebRTC] DataChannel closed for', nodeId, label);
                 const labelMap = this.dataChannels.get(nodeId);
                 if (labelMap) {
                     labelMap.delete(label);
