@@ -2,7 +2,7 @@
 
 import { RoutingTable } from './routingTable.js';
 import { WebRTCManager } from './webrtc.js';
-import { bdecode, bencode, EventEmitter, devlog } from './utils.js';
+import { bdecode, bencode, EventEmitter, devlog, toHex } from './utils.js';
 import { KRPC } from './krpc.js';
 import { PeerWireProtocol, PWP_MSG } from './peerWireProtocol.js';
 import * as secp from './noble-secp256k1.js';
@@ -121,15 +121,6 @@ export class DHT extends EventEmitter {
         this.addPeer(peerInfo);
     }
     
-
-    // --- Messaging ---
-    sendMessage(toNodeId, message) {
-        this.webrtc.sendMessage(toNodeId, message);
-    }
-    broadcast(message) {
-        this.webrtc.broadcast(message);
-    }
-
 
     /**
      * Retrieve the current peer list for a topic/content from the WebSocket tracker,
@@ -293,23 +284,23 @@ export class DHT extends EventEmitter {
      * @param {string} magnet - Magnet link
      * @param {HTMLElement} element - Target DOM element
      * @param {string|null} [filename=null] - Optional filename for the stream
-     * @returns {TorrentStreamer}
+     * @returns {Torrent}
      */
     stream(magnet, element, opts = {}) {
         // WebTorrent-style: returns a Torrent instance (or similar)
-        if (!window.TorrentStreamer) {
-            throw new Error('TorrentStreamer class not found. Make sure it is loaded globally or import it.');
+        if (!window.Torrent) {
+            throw new Error('Torrent class not found. Make sure it is loaded globally or import it.');
         }
         if (!element || !(element instanceof HTMLElement)) {
             throw new Error('Invalid target element for streaming.');
         }
-        const torrent = new window.TorrentStreamer({
+        const torrent = new window.Torrent({
             magnet,
             element,
             filename: opts.filename,
             node: this
         });
-        // Forward TorrentStreamer events to DHT (for global listeners)
+        // Forward Torrent events to DHT (for global listeners)
         torrent.onMetadata = (...args) => this.emit('metadata', ...args);
         torrent.onBufferUpdate = (...args) => this.emit('download', ...args);
         torrent.onDone = (...args) => this.emit('done', ...args);

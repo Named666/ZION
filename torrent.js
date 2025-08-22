@@ -1,9 +1,7 @@
-// torrentStreamer.js
+// torrent.js
 // Modular torrent streaming for any media element (video, img, etc.)
-import { DHT } from './dhtNode.js';
 
-
-export class TorrentStreamer {
+export class Torrent {
     /**
      * @param {Object} opts
      * @param {string} opts.magnet - Magnet link
@@ -36,7 +34,7 @@ export class TorrentStreamer {
 
     async _init() {
         // Parse infoHash and filename from magnet link
-        const match = this.magnet.match(/^magnet:\/\/([a-f0-9]+)&dn=([^&]+)/i);
+    const match = this.magnet.match(/^magnet:\?xt=urn:btih:([a-f0-9]+)&dn=([^&]+)/i);
         if (!match) throw new Error('Invalid magnet link');
         this.infoHash = match[1];
         if (!this.filename) this.filename = decodeURIComponent(match[2]);
@@ -104,7 +102,7 @@ export class TorrentStreamer {
         });
 
         // Listen for piece downloads (buffer pieces as they arrive)
-        this.node.on('download', (pieceIndex, data, totalPieces, infoHash) => {
+    this.node.on('download', (pieceIndex, data, totalPieces, infoHash) => {
             if (infoHash !== this.infoHash) return;
             if (!this.filePieceRange) return;
             if (pieceIndex < this.filePieceRange.start || pieceIndex >= this.filePieceRange.end) return;
@@ -260,7 +258,7 @@ export class TorrentStreamer {
                 const fileEnd = this.fileInfo.offset + this.fileInfo.length;
                 const pieceEnd = (this.filePieceRange.start + i + 1) * this.pieceLength;
                 const extra = pieceEnd - fileEnd;
-                if (extra > 0) chunk = chunk.subarray(0, chunk.length - extra);
+                if (extra > 0) chunk = chunk.subarray(0, Math.max(0, chunk.length - extra));
             }
             buffers.push(chunk);
         }

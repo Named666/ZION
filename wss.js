@@ -5,7 +5,6 @@
 
 import WebSocket, { WebSocketServer } from 'ws';
 import { createServer } from 'http';
-import { devlog } from './utils.js';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
@@ -92,7 +91,7 @@ wss.on('connection', (ws, req) => {
     });
     return;
   }
-  devlog('[DHT] New WebSocket connection');
+  console.log('[DHT] New WebSocket connection');
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   
@@ -100,7 +99,7 @@ wss.on('connection', (ws, req) => {
     let msg;
     try {
       msg = JSON.parse(data);
-      devlog('[DHT] Received message:', msg.t, msg.q);
+      console.log('[DHT] Received message:', msg.t, msg.q);
     } catch (e) {
       ws.send(JSON.stringify({ error: 'Invalid JSON' }));
       return;
@@ -136,9 +135,9 @@ wss.on('connection', (ws, req) => {
               if (!Array.from(set).some(p => p.id === fromNodeId)) {
                 set.add(senderInfo);
                 statsChanged = true;
-                devlog(`[KRPC] Peer ${fromNodeId} announced for infoHash ${infoHash}`);
+                console.log(`[KRPC] Peer ${fromNodeId} announced for infoHash ${infoHash}`);
               } else {
-                devlog(`[KRPC] Peer ${fromNodeId} already exists for infoHash ${infoHash}`);
+                console.log(`[KRPC] Peer ${fromNodeId} already exists for infoHash ${infoHash}`);
               }
             }
             // Respond with current peer list (excluding self)
@@ -249,7 +248,7 @@ wss.on('connection', (ws, req) => {
       } else if (msg.y === 'r' || msg.y === 'e') {
         // For responses/errors, you may want to route to the correct peer or handle callbacks
         // For now, just log them
-        devlog('[KRPC] Response/Error:', msg);
+        console.log('[KRPC] Response/Error:', msg);
       }
     } else {
       ws.send(JSON.stringify({ error: 'Unknown action' }));
@@ -303,7 +302,7 @@ setInterval(() => {
 }, 30000);
 
 server.listen(PORT, () => {
-  devlog(`WebSocket signaling server running on port ${PORT}`);
+  console.log(`WebSocket signaling server running on port ${PORT}`);
 });
 
 function cleanupPeer(ws) {
