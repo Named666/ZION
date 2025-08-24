@@ -525,7 +525,7 @@ export class DHT extends EventEmitter {
             case PWP_MSG.UNCHOKE:
                 // Remote unchoked us: start requesting pieces
                 devlog('[DHT] RX UNCHOKE', { from: fromNodeId, infoHash: ihHex });
-                        if (ihHex) this._requestMissingPiecesAsync(ihHex);
+                if (ihHex) this._requestMissingPiecesAsync(ihHex);
                 break;
             case PWP_MSG.INTERESTED:
                 // Peer wants to download from us: consider unchoking immediately
@@ -1291,7 +1291,7 @@ export class DHT extends EventEmitter {
         }
         // Sort by distance to playback position
         missing.sort((a, b) => Math.abs(a - playbackRelIndex) - Math.abs(b - playbackRelIndex));
-        devlog('[DHT] _requestMissingPiecesAsync', { infoHash, missing: missing.length, inFlight: torrent.requestedPieces.size, peersWithBitfields: eligiblePeers.length, peersUnknown: unknownPeers.length });
+        //devlog('[DHT] _requestMissingPiecesAsync', { infoHash, missing: missing.length, inFlight: torrent.requestedPieces.size, peersWithBitfields: eligiblePeers.length, peersUnknown: unknownPeers.length });
         if (missing.length === 0) {
             // Extra diagnostics to detect why we think there's nothing to get
             const haveCount = (this.torrents.get(infoHash).bitfield || []).reduce ? Array.from(this.torrents.get(infoHash).bitfield).reduce((s,v)=>s+(v?1:0),0) : 0;
@@ -1325,7 +1325,7 @@ export class DHT extends EventEmitter {
         // Track in-flight requests and avoid duplicate requests
         let inFlight = torrent.requestedPieces.size;
         const maxRequests = eligiblePeers.length || this.maxConcurrentRequests || 8;
-        devlog('[DHT] Piece request loop starting', { missing: missing.length, inFlight, maxRequests, eligiblePeers: eligiblePeers.length, unknownPeers: unknownPeers.length });
+        //devlog('[DHT] Piece request loop starting', { missing: missing.length, inFlight, maxRequests, eligiblePeers: eligiblePeers.length, unknownPeers: unknownPeers.length });
         // Helper to assign a piece to the first available peer (balanced: one per peer)
         const tryAssign = (pieceIndex, candidates) => {
             for (const peer of candidates) {

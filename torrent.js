@@ -22,7 +22,7 @@ export class Torrent {
         this.element = element || null;
         this.filename = filename || null;
         this.mimeType = null;
-    this._chosenMime = null;
+        this._chosenMime = null;
         this.node = node || null;
 
         const tag = this.element && this.element.tagName ? this.element.tagName.toLowerCase() : '';
@@ -38,14 +38,14 @@ export class Torrent {
         this.fileInfo = null;
         this.filePieceRange = null;
         this.metadataReady = false;
-    // Promise resolved when metadata is processed. Consumers can await this to
-    // ensure fileList/fileInfo/filePieceRange are populated before streaming.
-    this._metadataPromise = new Promise((resolve) => { this._resolveMetadata = resolve; });
-    this._downloadUrl = null;
-    this._downloadReady = false;
+        // Promise resolved when metadata is processed. Consumers can await this to
+        // ensure fileList/fileInfo/filePieceRange are populated before streaming.
+        this._metadataPromise = new Promise((resolve) => { this._resolveMetadata = resolve; });
+        this._downloadUrl = null;
+        this._downloadReady = false;
 
-    // Map of piece waiters: used by fileStream to await pieces as they arrive
-    this._pieceWaiters = new Map();
+        // Map of piece waiters: used by fileStream to await pieces as they arrive
+        this._pieceWaiters = new Map();
 
         this._init();
     }
