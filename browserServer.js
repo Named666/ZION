@@ -158,19 +158,33 @@ export function createBrowserServer(opts = {}) {
       const status = range ? 206 : 200
       port.postMessage({ status, headers })
 
-      // Prefer async iterator if the Torrent exposes fileStream
+      // Prefer async iterator if the Torrent exposes fileStream. However some
+      // torrents may not have metadata yet (so fileStream cannot compute ranges
+      // or will return untrimmed data). Wait a short time for metadata to arrive
+      // and then prefer fileStream to ensure the response respects file byte
+      // boundaries (important for non-fragmented MP4s where moov atom is at end).
+      let usedIterator = false
       if (typeof torrent.fileStream === 'function') {
         try {
+          // If metadata isn't ready, wait up to 1500ms for it.
+          if (!torrent.metadataReady && typeof torrent._metadataPromise === 'object' && typeof torrent._resolveMetadata === 'function') {
+            try { await Promise.race([torrent._metadataPromise, new Promise(r => setTimeout(r, 1500))]) } catch (e) {}
+          }
           const iterator = torrent.fileStream(file.name, range)
-          for await (const chunk of iterator) {
-            if (!chunk) continue
-            console.debug && console.debug('[browserServer] sending chunk len=', chunk && chunk.length)
-            try { port.postMessage(chunk) } catch (e) { try { port.postMessage(chunk) } catch (err) {} }
+          if (iterator && typeof iterator[Symbol.asyncIterator] === 'function') {
+            usedIterator = true
+            for await (const chunk of iterator) {
+              if (!chunk) continue
+              console.debug && console.debug('[browserServer] sending chunk len=', chunk && chunk.length)
+              try { port.postMessage(chunk) } catch (e) { try { port.postMessage(chunk) } catch (err) {} }
+            }
           }
         } catch (e) {
           // fall back to piece-based streaming if iterator fails
+          console.debug && console.debug('[browserServer] fileStream iterator failed, falling back to pieces', e)
         }
-      } else {
+      }
+      if (!usedIterator) {
         // Stream pieces: use torrent.pieces Map which stores Uint8Array chunks by relIndex
         // Compute start/end piece indices for the file
         const startPiece = Math.floor(file.offset / torrent.pieceLength) - (torrent.filePieceRange?.start || 0)
