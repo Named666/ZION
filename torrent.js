@@ -63,7 +63,6 @@ export class Torrent {
 
     async _init() {
         this.infoHash = parseMagnet(this.magnet);
-
         if (!this.node) {
             this.node = new DHT();
         }
@@ -422,8 +421,7 @@ export class Torrent {
             return;
         }
 
-    // Ensure our single sourceBuffer exists and isn't updating before appending.
-
+        // Ensure our single sourceBuffer exists and isn't updating before appending.
         let playbackRelIndex = 0;
         if (this.node && this.node._playbackPositions && this.node._playbackPositions.has(this.infoHash)) {
             playbackRelIndex = this.node._playbackPositions.get(this.infoHash);

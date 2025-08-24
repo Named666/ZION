@@ -342,6 +342,11 @@ export class DHT extends EventEmitter {
             filename: opts.filename || null,
             node: this
         });
+        // Forward Torrent events to DHT (for global listeners)
+        torrent.onMetadata = (...args) => this.emit('metadata', ...args);
+        torrent.onBufferUpdate = (...args) => this.emit('download', ...args);
+        torrent.onDone = (...args) => this.emit('done', ...args);
+        torrent.onError = (...args) => this.emit('error', ...args);
         return torrent;
     }
 
