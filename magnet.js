@@ -27,8 +27,9 @@ export async function createRoom(roomName, opts = {}) {
   };
   if (opts.comment) meta.comment = opts.comment;
   // Bencode the metadata (optional, for future use)
+  // utils.bencode() returns a Uint8Array already; use it directly.
   const be = bencode(meta);
-  const beBuf = new TextEncoder().encode(be);
+  const beBuf = be;
   // Build a magnet link for the room
   let magnet = `magnet:?xt=urn:btih:${infoHash}&dn=${encodeURIComponent(roomName)}&type=chat`;
   let trackers = [];
@@ -41,7 +42,7 @@ export async function createRoom(roomName, opts = {}) {
   return { room: beBuf, infoHash, magnet };
 }
 // Minimal B‑encode serializer
-// Full B‑encode serializer (returns Uint8Array)
+// Full B‑encode serializer (returns string; we encode to Uint8Array below)
 import { bencode } from './utils.js';
 
 // join async iterators
@@ -111,14 +112,18 @@ export async function createTorrent(files, opts = {}, onProgress) {
   if (files.length === 1) info.length = files[0].size;
   else info.files = files.map(f => ({ length: f.size, path: [f.webkitRelativePath || f.name] }));
   const totalSize = files.reduce((a,f)=>a+f.size,0);
-  // Set a default piece length of 1 MiB
-  const DEFAULT_PIECE_LENGTH = 1 << 20; // 1 MiB
+  // Set a default piece length of 16 KiB
+  const DEFAULT_PIECE_LENGTH = 16384; // 16 KiB
   const pieceLength = opts.pieceLength || DEFAULT_PIECE_LENGTH;
   info['piece length'] = pieceLength;
 
   const { pieces, length } = await buildPieces(files, pieceLength, onProgress);
-  // Store pieces as a list of base64-encoded hashes
-  info.pieces = pieces.map(h => btoa(String.fromCharCode(...h)));
+  // Store pieces as a single concatenated byte string of 32-byte SHA-256 hashes
+  const piecesConcat = new Uint8Array(pieces.length * 32);
+  for (let i = 0; i < pieces.length; i++) {
+    piecesConcat.set(pieces[i], i * 32);
+  }
+  info.pieces = piecesConcat;
 
   const meta = {
     info,
@@ -127,20 +132,26 @@ export async function createTorrent(files, opts = {}, onProgress) {
     encoding: 'UTF-8'
   };
   if (opts.comment) meta.comment = opts.comment;
+  // If trackers were provided, populate announce and announce-list per .torrent spec
   if (opts.trackers) {
-    meta.trackers = opts.trackers;
+    const trackers = Array.isArray(opts.trackers) ? opts.trackers.flat() : [opts.trackers];
+    if (trackers.length > 0) {
+      meta.announce = trackers[0];
+      if (trackers.length > 1) meta['announce-list'] = trackers.map(t => [t]);
+    }
   }
 
+  // bencode() returns a Uint8Array; use it directly as the torrent bytes.
   const be = bencode(meta);
-  const beBuf = new TextEncoder().encode(be);
-  const infoHashBuf = await sha256(
-    new TextEncoder().encode(bencode(info))
-  );
+  const beBuf = be;
+  // Hash the raw bencoded 'info' dictionary bytes
+  const infoBencoded = bencode(info);
+  const infoHashBuf = await sha256(infoBencoded);
   // Add 1-byte prefix for type designation (e.g., 0x00 for default)
   const prefix = opts.infoHashPrefix !== undefined ? opts.infoHashPrefix : 0x00;
-  const paddedInfoHashBuf = new Uint8Array(1 + infoHashBuf.length);
+  const paddedInfoHashBuf = new Uint8Array(1 + infoHashBuf.byteLength);
   paddedInfoHashBuf[0] = prefix;
-  paddedInfoHashBuf.set(infoHashBuf, 1);
+  paddedInfoHashBuf.set(new Uint8Array(infoHashBuf), 1);
   const infoHash = Array.from(paddedInfoHashBuf).map(b=>b.toString(16).padStart(2,'0')).join('');
   // Build magnet link with trackers (&tr=)
   let magnet = `magnet:?xt=urn:btih:${infoHash}&dn=${encodeURIComponent(name)}`;
@@ -151,5 +162,7 @@ export async function createTorrent(files, opts = {}, onProgress) {
       magnet += `&tr=${encodeURIComponent(tr)}`;
     }
   }
-  return { torrent: beBuf, infoHash, magnet, trackers, meta };
+  // Return metadata in the shape DHT expects
+  const metaOut = { raw: beBuf, parsed: meta, pieceLength };
+  return { torrent: beBuf, infoHash, magnet, trackers, meta: metaOut };
 }

@@ -1,8 +1,7 @@
-import { TorrentStreamer } from "./torrentStreamer.js";
 import { DHT } from "./dhtNode.js";
 import { toHex, fromHex } from "./utils.js";
-import { createTorrent, parseMagnet } from "./magnet.js";
-export { DHT, TorrentStreamer, toHex, fromHex, createTorrent, parseMagnet };
-window.TorrentStreamer = TorrentStreamer;
+import { Torrent } from "./torrent.js";
+import { createTorrent, parseMagnet, createRoom } from "./magnet.js";
+export { DHT, toHex, fromHex, createTorrent, parseMagnet, createRoom, Torrent };
 window.toHex = toHex;
 window.fromHex = fromHex;

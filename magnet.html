@@ -57,7 +57,7 @@
       if (name) opts.name = name;
       if (trackers.length) opts.trackers = [trackers];
 
-      const { magnet, meta, info_hash } = await createTorrent(files, opts, (done, total) => {
+      const { magnet, meta, infoHash } = await createTorrent(files, opts, (done, total) => {
         document.getElementById('result').textContent = `Progress: ${((done/total)*100).toFixed(1)}%`;
       });
 
@@ -68,10 +68,35 @@
         <pre>${JSON.stringify(meta, null, 2)}</pre>
       `;
 
-      if (!dht.torrentMetadata.has(info_hash)) {
-        console.log('Storing torrent metadata in DHT:', info_hash);
-        dht.torrentMetadata.set(info_hash, meta);
-        dht.announceToTracker(info_hash);
+      if (!dht.torrentMetadata.has(infoHash)) {
+        console.log('Storing torrent metadata in DHT and seeding:', infoHash);
+        // Build piecesMap from the created meta and original files when possible
+        // If createTorrent returned `meta.raw` that contains concatenated file bytes, use that; otherwise, fallback to files
+        const piecesMap = new Map();
+        // Try to split meta.raw if present
+        if (meta && meta.raw && meta.pieceLength) {
+          const pieceLength = meta.pieceLength || meta.parsed?.info?.['piece length'] || 16384;
+          const totalPieces = Math.ceil(meta.raw.length / pieceLength);
+          for (let i = 0; i < totalPieces; i++) {
+            const start = i * pieceLength;
+            const end = Math.min(start + pieceLength, meta.raw.length);
+            piecesMap.set(i, meta.raw.slice(start, end));
+          }
+        } else {
+          // As a fallback, try to read each input file and split (best-effort)
+          let readIndex = 0;
+          for (const f of files) {
+            const arr = await f.arrayBuffer();
+            const buf = new Uint8Array(arr);
+            // naive: store this file as piece at increasing indices
+            piecesMap.set(readIndex++, buf);
+          }
+        }
+
+        // Store metadata and seed
+        dht.torrentMetadata.set(infoHash, meta);
+        dht.seedTorrent(infoHash, meta, piecesMap);
+        dht.announceToTracker(infoHash);
       } else {
         console.warn('Torrent metadata already exists for this info hash.');
       }
@@ -125,7 +150,7 @@
 
         let peers = await dht.getTrackerPeers(magnet);
         console.log('Got peers for magnet:', magnet, peers);
-        let info_hash = parseMagnet(magnet);
+        let infoHash = parseMagnet(magnet);
 
       } catch (err) {
         downloadResult.innerHTML = `<p style="color:red">Error: ${err}</p>`;

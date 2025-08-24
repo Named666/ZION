@@ -50,8 +50,8 @@
 -->
 <script type="module">
 import { createRoom } from './magnet.js';
-
-import { DHT, TorrentStreamer, toHex } from './index.js';
+import { DHT, toHex } from './index.js';
+window.devlogEnabled = true;
 // Import noble-secp256k1 if needed for DHT
 
 // Demo: create DHT node, pass connection state callback

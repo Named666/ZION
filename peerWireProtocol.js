@@ -10,6 +10,7 @@ const EXT_MSG_ID = 20; // Extension protocol message id
 
 // --- Debug logging helpers ---
 const PWP_TAG = '[PWP]';
+import { bencode, bdecodePrefix } from './utils.js';
 const safeConsole = (method, ...args) => {
     try {
         if (typeof console !== 'undefined' && typeof console[method] === 'function') console[method](...args);
@@ -93,33 +94,37 @@ export class PeerWireProtocol {
     this.sendMessage(PWP_MSG.EXT, payload);
     }
 
-    // BEP-9: Send metadata request
+    // BEP-9: Send metadata request (bencoded dict, no payload)
     sendMetadataRequest(piece) {
-        // extId 2 is arbitrarily chosen for metadata exchange
-        const payload = new Uint8Array([2, 0, piece]); // [extId, msgType=0(request), piece]
-    logPWP('TX EXT metadataRequest', { piece });
+        const dict = { msg_type: 0, piece };
+        const be = bencode(dict);
+        const payload = new Uint8Array(1 + be.length);
+        payload[0] = 2; // ut_metadata
+        payload.set(be, 1);
+        logPWP('TX EXT metadataRequest', { piece });
         this.sendMessage(PWP_MSG.EXT, payload);
     }
 
-    // BEP-9: Send metadata data
+    // BEP-9: Send metadata data (bencoded dict + appended data)
     sendMetadataData(piece, totalSize, data) {
-        // extId 2, msgType=1 (data)
-        const header = new Uint8Array([2, 1, piece]);
-        const sizeBuf = new Uint8Array(4);
-        new DataView(sizeBuf.buffer).setUint32(0, totalSize);
-        const payload = new Uint8Array(header.length + sizeBuf.length + data.length);
-        payload.set(header, 0);
-        payload.set(sizeBuf, header.length);
-        payload.set(data, header.length + sizeBuf.length);
-    logPWP('TX EXT metadataData', { piece, totalSize, data: `${data.length}B` });
+        const dict = { msg_type: 1, piece, total_size: totalSize };
+        const be = bencode(dict);
+        const payload = new Uint8Array(1 + be.length + data.length);
+        payload[0] = 2; // ut_metadata
+        payload.set(be, 1);
+        payload.set(data, 1 + be.length);
+        logPWP('TX EXT metadataData', { piece, totalSize, data: `${data.length}B` });
         this.sendMessage(PWP_MSG.EXT, payload);
     }
 
-    // BEP-9: Send metadata reject
+    // BEP-9: Send metadata reject (bencoded dict, no payload)
     sendMetadataReject(piece) {
-        // extId 2, msgType=2 (reject)
-        const payload = new Uint8Array([2, 2, piece]);
-    logPWP('TX EXT metadataReject', { piece });
+        const dict = { msg_type: 2, piece };
+        const be = bencode(dict);
+        const payload = new Uint8Array(1 + be.length);
+        payload[0] = 2; // ut_metadata
+        payload.set(be, 1);
+        logPWP('TX EXT metadataReject', { piece });
         this.sendMessage(PWP_MSG.EXT, payload);
     }
 
@@ -156,15 +161,27 @@ export class PeerWireProtocol {
      */
     constructor(infoHash, peerId, sendFunc, reserved) {
         // Always use full 33-byte infoHash/peerId
-        this.infoHash = toBytes(infoHash);
-        this.peerId = toBytes(peerId);
+        // Normalize and enforce fixed lengths used by the protocol (33 bytes)
+        const _ih = toBytes(infoHash);
+        const _pid = toBytes(peerId);
+        this.infoHash = new Uint8Array(33);
+        this.infoHash.set(_ih.subarray(0, Math.min(_ih.length, 33)));
+        this.peerId = new Uint8Array(33);
+        this.peerId.set(_pid.subarray(0, Math.min(_pid.length, 33)));
         this.send = sendFunc;
         this.buffer = new Uint8Array(0);
         this.choked = true;
         this.interested = false;
         this.remoteChoked = true;
         this.remoteInterested = false;
-        this.reserved = reserved || new Uint8Array(8);
+        // Ensure reserved is exactly 8 bytes
+        const _r = toBytes(reserved || new Uint8Array(8));
+        this.reserved = new Uint8Array(8);
+        this.reserved.set(_r.subarray(0, Math.min(_r.length, 8)));
+        // Advertise support for the Extension Protocol (BEP-10) in reserved bits
+        // Common clients check this bit to decide whether to send/accept EXT messages.
+        // Using byte index 5, bit 4 (0x10) as widely used by BEP-10 implementations.
+        try { this.reserved[5] = (this.reserved[5] | 0x10) >>> 0; } catch {}
         this.extMapping = {};
         this.extHandshake = null;
         this.lastSent = Date.now();
@@ -200,6 +217,8 @@ export class PeerWireProtocol {
     static parseHandshake(buf) {
         if (buf.length < 1) return null;
         const pstrlen = buf[0];
+        // basic sanity check for pstrlen
+        if (pstrlen <= 0 || pstrlen > 255) return null;
         const totalLen = 1 + pstrlen + 8 + 33 + 33;
         if (buf.length < totalLen) return null;
         const rawProto = buf.slice(1, 1 + pstrlen);
@@ -213,7 +232,7 @@ export class PeerWireProtocol {
         const reserved = buf.slice(reservedOff, reservedOff + 8);
         const infoHash = buf.slice(infoHashOff, infoHashOff + 33);
         const peerId = buf.slice(peerIdOff, peerIdOff + 33);
-        return { infoHash, peerId, reserved };
+        return { protocol, infoHash, peerId, reserved };
     }
 
 
@@ -248,11 +267,11 @@ export class PeerWireProtocol {
     sendHave(index) {
         const payload = new Uint8Array(4);
         new DataView(payload.buffer).setUint32(0, index);
-        logPWP('TX HAVE', { index });
+        // logPWP('TX HAVE', { index });
         this.sendMessage(PWP_MSG.HAVE, payload);
     }
     sendBitfield(bitfield) {
-        logPWP('TX BITFIELD', `${bitfield.length}B`);
+        // logPWP('TX BITFIELD', `${bitfield.length}B`);
         this.sendMessage(PWP_MSG.BITFIELD, bitfield);
     }
     sendRequest(index, begin, length) {
@@ -261,7 +280,7 @@ export class PeerWireProtocol {
         view.setUint32(0, index);
         view.setUint32(4, begin);
         view.setUint32(8, length);
-        logPWP('TX REQUEST', { index, begin, length });
+        // logPWP('TX REQUEST', { index, begin, length });
         this.sendMessage(PWP_MSG.REQUEST, payload);
     }
     sendPiece(index, begin, block) {
@@ -270,7 +289,7 @@ export class PeerWireProtocol {
         view.setUint32(0, index);
         view.setUint32(4, begin);
         payload.set(block, 8);
-        logPWP('TX PIECE', { index, begin, size: `${block.length}B` });
+        //logPWP('TX PIECE', { index, begin, size: `${block.length}B` });
         this.sendMessage(PWP_MSG.PIECE, payload);
     }
     sendCancel(index, begin, length) {
@@ -285,7 +304,7 @@ export class PeerWireProtocol {
     sendPort(port) {
         const payload = new Uint8Array(2);
         new DataView(payload.buffer).setUint16(0, port);
-        logPWP('TX PORT', { port });
+        // logPWP('TX PORT', { port });
         this.sendMessage(PWP_MSG.PORT, payload);
     }
     // Extension handshake (BEP-10)
@@ -301,7 +320,6 @@ export class PeerWireProtocol {
 
     // Handle incoming data (append to buffer, parse messages)
     receiveData(data, onMessage) {
-        logPWP('RX data', `${data}`);
         // Concatenate buffer
         let buf = new Uint8Array(this.buffer.length + data.length);
         buf.set(this.buffer, 0);
@@ -371,7 +389,6 @@ export class PeerWireProtocol {
                             const v = new DataView(payload.buffer, payload.byteOffset, 8);
                             parsed.index = v.getUint32(0);
                             parsed.begin = v.getUint32(4);
-                            parsed.block = payload.slice(8);
                         }
                         break;
                     case PWP_MSG.CANCEL:
@@ -397,6 +414,24 @@ export class PeerWireProtocol {
                                     parsed.extHandshake = extObj;
                                     logPWP('RX EXT handshake', extObj);
                                 } catch {}
+                            } else if (extId === 2) {
+                                // ut_metadata (BEP-9): bencoded dict followed by optional data
+                                parsed.extId = 2;
+                                try {
+                                    const { value, lengthConsumed } = bdecodePrefix(payload, 1);
+                                    if (value && typeof value === 'object') {
+                                        const msgType = value.msg_type;
+                                        const piece = value.piece;
+                                        if (msgType === 0) parsed.metadataRequest = { piece };
+                                        else if (msgType === 1) {
+                                            const totalSize = value.total_size || 0;
+                                            const data = payload.slice(1 + lengthConsumed);
+                                            parsed.metadataData = { piece, totalSize, data };
+                                        } else if (msgType === 2) parsed.metadataReject = { piece };
+                                    }
+                                } catch {}
+                                const type = parsed.metadataRequest ? 'request' : parsed.metadataData ? 'data' : parsed.metadataReject ? 'reject' : 'unknown';
+                                logPWP('RX EXT ut_metadata', { type, size: `${payload.length}B` });
                             } else {
                                 parsed.extId = extId;
                                 parsed.extPayload = payload.slice(1);
@@ -425,7 +460,7 @@ export class PeerWireProtocol {
                     default: return undefined;
                 }
             })();
-            logPWP('RX', name, info ?? (payload ? `${payload.length}B` : ''));
+            //logPWP('RX', name, info ?? (payload ? `${payload.length}B` : ''));
             onMessage(parsed);
             offset += 4 + msgLen;
             this.lastReceived = Date.now();
