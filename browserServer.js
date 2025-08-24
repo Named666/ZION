@@ -108,7 +108,7 @@ export function createBrowserServer(opts = {}) {
         return 'application/octet-stream'
       }
 
-      const contentType = torrent.mimeType || getMime(file.name || file.path || filePath)
+  const contentType = torrent.mimeType || getMime(file.name || file.path || filePath)
       // Common response headers
       const headers = {
         'Content-Type': contentType,
@@ -120,20 +120,33 @@ export function createBrowserServer(opts = {}) {
       // Content-Disposition inline by default
       headers['Content-Disposition'] = `inline; filename*=UTF-8''${encodeURIComponent(file.name || file.path || filePath)}`
 
-      // Parse Range header (simple single range parser)
+      // Parse Range header (support open-ended and suffix ranges: 'bytes=START-', 'bytes=-SUFFIX')
       const rangeHeader = (req.headers && (req.headers.range || req.headers.Range)) || null
       let range = null
       const totalLength = (typeof file.length === 'number') ? file.length : null
-      if (rangeHeader && totalLength != null) {
-        // support formats like 'bytes=START-' or 'bytes=START-END'
-        const m = /^bytes=(\d+)-(\d+)?$/.exec(rangeHeader.trim())
+      function parseSingleRange(total, header) {
+        if (!header) return null
+        const v = header.trim()
+        // bytes=START-END or bytes=START- or bytes=-SUFFIX
+        const m = /^bytes=(\d+)-(\d+)?$/.exec(v)
         if (m) {
           const start = Number(m[1])
-          const end = m[2] ? Number(m[2]) : (totalLength - 1)
-          if (start >= 0 && end >= start && end < totalLength) {
-            range = { start, end }
-          }
+          const end = m[2] ? Number(m[2]) : (total - 1)
+          if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end >= start && end < total) return { start, end }
+          return null
         }
+        const m2 = /^bytes=-(\d+)$/.exec(v)
+        if (m2) {
+          const suffix = Number(m2[1])
+          if (!Number.isFinite(suffix) || suffix <= 0) return null
+          const start = Math.max(0, total - suffix)
+          const end = total - 1
+          return { start, end }
+        }
+        return null
+      }
+      if (rangeHeader && totalLength != null) {
+        range = parseSingleRange(totalLength, rangeHeader)
       }
 
       // If Range is specified and valid, send 206 and Content-Range/Length
@@ -157,6 +170,18 @@ export function createBrowserServer(opts = {}) {
   console.debug && console.debug('[browserServer] sending initial headers for', filePath, 'range=', range)
       const status = range ? 206 : 200
       port.postMessage({ status, headers })
+
+      // Ensure file.offset exists. Some Torrent implementations expose fileList
+      // entries with only name/length. Compute offsets in-place from the list
+      // order if missing, so piece calculations are correct.
+      if (Array.isArray(list) && list.length && typeof list[0].offset === 'undefined') {
+        let running = 0
+        for (let i = 0; i < list.length; i++) {
+          const f = list[i]
+          f.offset = running
+          running += (typeof f.length === 'number') ? f.length : 0
+        }
+      }
 
       // Prefer async iterator if the Torrent exposes fileStream. However some
       // torrents may not have metadata yet (so fileStream cannot compute ranges
