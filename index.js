@@ -1,6 +1,7 @@
 import { DHT } from "./dhtNode.js";
 import { toHex, fromHex } from "./utils.js";
-import { createTorrent, parseMagnet } from "./magnet.js";
-export { DHT, toHex, fromHex, createTorrent, parseMagnet };
+import { Torrent } from "./torrent.js";
+import { createTorrent, parseMagnet, createRoom } from "./magnet.js";
+export { DHT, toHex, fromHex, createTorrent, parseMagnet, createRoom, Torrent };
 window.toHex = toHex;
 window.fromHex = fromHex;

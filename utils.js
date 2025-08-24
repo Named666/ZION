@@ -1,4 +1,6 @@
 // utils.js
+import * as bip39 from '@scure/bip39';
+import { wordlist } from '@scure/bip39/wordlists/english';
 
 export function toBase64Url(str) {
     return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -234,8 +236,66 @@ export function fromHex(hex) {
     throw new Error('Unsupported type for fromHex');
 }
 
+export function toMnemonic(seed) {
+  // seed will be a Uint8Array
+  const mnemonic = bip39.entropyToMnemonic(seed, wordlist);
+  return mnemonic;
+}
+
+export function fromMnemonic(mnemonic) {
+  const seed = bip39.mnemonicToEntropy(mnemonic, wordlist);
+  return seed;
+}
+
 export function devlog(...args) {
   if (typeof window !== 'undefined' && window.devlogEnabled) {
       console.log(...args);
   }
+}
+
+// Parse a bencoded value from the start of the buffer and return both value and bytes consumed.
+// Useful for messages that append binary payload after a bencoded dictionary.
+export function bdecodePrefix(buf, start = 0) {
+  let i = start >>> 0;
+  const textDecoder = new TextDecoder();
+  function parse() {
+    if (buf[i] === 0x64) { // 'd'
+      i++;
+      const obj = {};
+      while (buf[i] !== 0x65) {
+        const key = parse();
+        obj[key] = parse();
+      }
+      i++;
+      return obj;
+    } else if (buf[i] === 0x6C) { // 'l'
+      i++;
+      const arr = [];
+      while (buf[i] !== 0x65) arr.push(parse());
+      i++;
+      return arr;
+    } else if (buf[i] === 0x69) { // 'i'
+      i++;
+      let end = buf.indexOf(0x65, i);
+      if (end === -1) throw new Error('bdecodePrefix: unterminated int at ' + i);
+      const num = parseInt(textDecoder.decode(buf.slice(i, end)), 10);
+      i = end + 1;
+      return num;
+    } else if (buf[i] >= 0x30 && buf[i] <= 0x39) { // '0'-'9'
+      let colon = buf.indexOf(0x3A, i);
+      if (colon === -1) throw new Error('bdecodePrefix: unterminated string length at ' + i);
+      const len = parseInt(textDecoder.decode(buf.slice(i, colon)), 10);
+      i = colon + 1;
+      const strBytes = buf.slice(i, i + len);
+      i += len;
+      try {
+        return textDecoder.decode(strBytes);
+      } catch {
+        return strBytes;
+      }
+    }
+    throw new Error('bdecodePrefix: unknown type at ' + i);
+  }
+  const value = parse();
+  return { value, lengthConsumed: i - start };
 }
