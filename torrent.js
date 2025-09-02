@@ -358,32 +358,6 @@ export async function streamMagnetToElement(dht, element, magnet, opts = {}) {
     const prefer = opts.prefer || ['.mp4', '.webm', '.m4v', '.mp3', '.ogg', '.wav', '.jpg', '.jpeg', '.png', '.gif', '.webp']
     const timeoutMs = opts.timeoutMs || 30000
 
-    function parseInfoHashFromMagnet(uri) {
-        try {
-            const q = uri.split('?')[1] || ''
-            const params = new URLSearchParams(q)
-            let xt = params.get('xt') || ''
-            if (xt && xt.toLowerCase().startsWith('urn:btih:')) xt = xt.slice(9)
-            if (!xt) return null
-            const s = xt.trim()
-            if (/^[a-fA-F0-9]{40}$/.test(s)) return s.toLowerCase()
-            // base32 -> hex
-            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-            let bits = ''
-            let out = ''
-            const b32 = s.replace(/=+$/g, '').toUpperCase()
-            for (let i = 0; i < b32.length; i++) {
-                const val = alphabet.indexOf(b32[i])
-                if (val < 0) continue
-                bits += val.toString(2).padStart(5, '0')
-            }
-            for (let i = 0; i + 8 <= bits.length; i += 8) {
-                out += parseInt(bits.slice(i, i + 8), 2).toString(16).padStart(2, '0')
-            }
-            return out.slice(0, 40).toLowerCase()
-        } catch { return null }
-    }
-
     return new Promise(async (resolve, reject) => {
         let timer = null
         let started = false
@@ -466,12 +440,8 @@ export async function streamMagnetToElement(dht, element, magnet, opts = {}) {
         // register listener
         try { if (typeof dht.on === 'function') dht.on('metadata', onMetadata) } catch (e) { /* ignore */ }
 
-        // nudge discovery and request metadata if possible
+        // nudge discovery
         try { if (typeof dht.getTrackerPeers === 'function') await dht.getTrackerPeers(magnet) } catch (e) {}
-        const ih = parseInfoHashFromMagnet(magnet)
-        if (ih && typeof dht.requestMetadata === 'function') {
-            try { dht.requestMetadata(ih) } catch (e) {}
-        }
 
         // timeout
         timer = setTimeout(() => {

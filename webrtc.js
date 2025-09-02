@@ -11,7 +11,7 @@ export class WebRTCManager {
         this.onConnectionStateChange = onConnectionStateChange;
     }
 
-    async createDataChannelForPeer(toNodeId, label = "chat") {
+    async createDataChannelForPeer(toNodeId, label = "zion") {
         const pc = this.activeConnections.get(toNodeId);
         if (!pc) {
             console.error('[WebRTC] No active connection found for peer', toNodeId);
@@ -33,7 +33,7 @@ export class WebRTCManager {
         return dc;
     }
 
-    async createOfferBundle(label = "chat") {
+    async createOfferBundle(label = "zion") {
         const pc = new RTCPeerConnection({ iceServers: [
             { urls: 'stun:stun1.l.google.com:19302' },
         ] });

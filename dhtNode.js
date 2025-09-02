@@ -699,7 +699,7 @@ export class DHT extends EventEmitter {
             case PWP_MSG.EXT:
                 // Handle extension messages (BEP-10/BEP-9)
                 // Metadata extension handshake
-                if (msg.extHandshake) {
+                if (msg.extHandshake && !msg.metadataRequest && !msg.metadataData && !msg.metadataReject) {
                     // Save remote extension mapping if needed
                     pwp.extMapping = msg.extHandshake.m || {};
                     pwp.metadataSize = msg.extHandshake.metadata_size;
@@ -1332,7 +1332,7 @@ export class DHT extends EventEmitter {
                 const inflKey = `${infoHash}:${peer.peerId}`;
                 if (this._peerInflight.has(inflKey)) continue; // peer busy
                 this._ensureInterested(peer.peerId);
-                devlog('[DHT] Requesting piece', { piece: pieceIndex, to: peer.peerId, infoHash });
+                //devlog('[DHT] Requesting piece', { piece: pieceIndex, to: peer.peerId, infoHash });
                 this.sendPieceMessage(peer.peerId, 'request', infoHash, { pieceIndex });
                 torrent.requestedPieces.add(pieceIndex);
                 torrent.requestedTimestamps.set(pieceIndex, Date.now());
@@ -1389,7 +1389,6 @@ export class DHT extends EventEmitter {
     _generatePrivateKey() {
         self.privateKey = window.crypto.getRandomValues(new Uint8Array(32));
         self.mnemonic = toMnemonic(self.privateKey);
-        console.log(self.mnemonic);
         return self.privateKey;
     }
 

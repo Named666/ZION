@@ -186,6 +186,11 @@ export class PeerWireProtocol {
         this.extHandshake = null;
         this.lastSent = Date.now();
         this.lastReceived = Date.now();
+    // Track whether we've already parsed an incoming handshake to avoid
+    // accidentally interpreting regular message bytes as a handshake later
+    // in the stream (which can happen if the first byte of a message
+    // looks like a valid pstrlen and the buffer contains enough bytes).
+    this.handshakeParsed = false;
     logPWP('init', { infoHash: bytesToHex(this.infoHash), peerId: this.peerId });
     }
 
@@ -245,7 +250,7 @@ export class PeerWireProtocol {
         view.setUint32(0, len);
         buf[4] = id;
         if (payload) buf.set(payload, 5);
-    logPWP('TX', PWP_MSG_NAME[id] || id, payload ? `${payload.length}B` : '0B');
+        logPWP('TX', PWP_MSG_NAME[id] || id, payload ? `${payload.length}B` : '0B');
         this.send(buf);
         this.lastSent = Date.now();
     }
@@ -328,7 +333,10 @@ export class PeerWireProtocol {
         while (offset < buf.length) {
             console.assert(buf instanceof Uint8Array, 'Buffer must be Uint8Array');
             // Handshake
-            if (buf.length - offset >= 1) {
+            // Only attempt to parse a handshake if we haven't already parsed one
+            // for this PWP instance. This avoids false-positive handshake parsing
+            // when later message bytes coincidentally look like a valid handshake.
+            if (!this.handshakeParsed && buf.length - offset >= 1) {
                 const pstrlen = buf[offset];
                 const totalLen = 1 + pstrlen + 8 + 33 + 33;
                 if (buf.length - offset >= totalLen) {
@@ -338,6 +346,8 @@ export class PeerWireProtocol {
                         onMessage({ type: 'handshake', ...hs });
                         offset += totalLen;
                         this.lastReceived = Date.now();
+                        this.handshakeParsed = true;
+                        // Continue to next message in buffer after handshake
                         continue;
                     }
                 }

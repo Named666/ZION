@@ -126,33 +126,79 @@ export function createBrowserServer(opts = {}) {
       const totalLength = (typeof file.length === 'number') ? file.length : null
       function parseSingleRange(total, header) {
         if (!header) return null
-        const v = header.trim()
+        // Support multiple ranges; only use the first
+        const raw = header.split(',')[0].trim()
+        const v = raw
         // bytes=START-END or bytes=START- or bytes=-SUFFIX
         const m = /^bytes=(\d+)-(\d+)?$/.exec(v)
         if (m) {
           const start = Number(m[1])
-          const end = m[2] ? Number(m[2]) : (total - 1)
-          if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end >= start && end < total) return { start, end }
+          // If end is missing, we can use total-1 when total is provided
+          const end = (typeof m[2] !== 'undefined' && m[2] !== null) ? Number(m[2]) : (Number.isFinite(total) ? (total - 1) : null)
+          if (!Number.isFinite(start)) return null
+          if (end === null) {
+            // open-ended range with unknown total
+            return { start, end: null }
+          }
+          if (Number.isFinite(end) && start >= 0 && end >= start && (typeof total !== 'number' || end < total)) return { start, end }
+          // if end equals or exceeds total, clamp
+          if (Number.isFinite(end) && Number.isFinite(total) && start >= 0 && end >= start && end >= total) return { start, end: total - 1 }
           return null
         }
         const m2 = /^bytes=-(\d+)$/.exec(v)
         if (m2) {
           const suffix = Number(m2[1])
           if (!Number.isFinite(suffix) || suffix <= 0) return null
+          if (!Number.isFinite(total)) return null
           const start = Math.max(0, total - suffix)
           const end = total - 1
           return { start, end }
         }
         return null
       }
-      if (rangeHeader && totalLength != null) {
+
+      // ensure we have a usable totalLength if possible
+      if (totalLength == null && typeof file.length === 'number') {
+        totalLength = file.length
+      }
+
+      // try parse range even if totalLength is unknown; parseSingleRange will return end:null in that case
+      if (rangeHeader) {
         range = parseSingleRange(totalLength, rangeHeader)
       }
 
-      // If Range is specified and valid, send 206 and Content-Range/Length
-      if (range && totalLength != null) {
-        headers['Content-Range'] = `bytes ${range.start}-${range.end}/${totalLength}`
-        headers['Content-Length'] = String(range.end - range.start + 1)
+      // If Range is specified, compute the final end and content-length carefully.
+      // Only set Content-Range when we have a concrete end and total.
+      let statusForResponse = 200
+      if (range && typeof range.start === 'number') {
+        // If end is null (open-ended) and we know totalLength, set end to total-1
+        if ((range.end === null || typeof range.end !== 'number') && Number.isFinite(totalLength)) {
+          range.end = totalLength - 1
+        }
+
+        if (typeof range.end === 'number') {
+          // Validate and clamp against totalLength if available
+          if (Number.isFinite(totalLength)) {
+            if (range.start >= totalLength) {
+              // invalid range: start beyond EOF -> respond 416 Range Not Satisfiable
+              headers['Content-Range'] = `bytes */${totalLength}`
+              port.postMessage({ status: 416, headers })
+              port.postMessage(null)
+              return
+            }
+            if (range.end >= totalLength) range.end = totalLength - 1
+          }
+
+          // Now we have a concrete end
+          headers['Content-Range'] = `bytes ${range.start}-${range.end}/${Number.isFinite(totalLength) ? totalLength : '*'}`
+          headers['Content-Length'] = String(range.end - range.start + 1)
+          statusForResponse = 206
+        } else {
+          // open-ended range and unknown totalLength: we can only set Content-Length if we can compute it later
+          // Fall back to not setting Content-Range/Length here; stream will send whole file or pieces until closed
+          // Keep status 200 to avoid sending malformed 206 with unknown ranges
+          statusForResponse = 200
+        }
       } else if (totalLength != null) {
         headers['Content-Length'] = String(totalLength)
       }
@@ -160,16 +206,14 @@ export function createBrowserServer(opts = {}) {
       // If this is a HEAD request, reply headers only and close stream
       const method = (req.method || 'GET').toUpperCase()
       if (method === 'HEAD') {
-        const status = range ? 206 : 200
-        port.postMessage({ status, headers })
+        port.postMessage({ status: statusForResponse, headers })
         port.postMessage(null)
         return
       }
 
       // Signal initial response headers to SW
   console.debug && console.debug('[browserServer] sending initial headers for', filePath, 'range=', range)
-      const status = range ? 206 : 200
-      port.postMessage({ status, headers })
+  port.postMessage({ status: statusForResponse, headers })
 
       // Ensure file.offset exists. Some Torrent implementations expose fileList
       // entries with only name/length. Compute offsets in-place from the list

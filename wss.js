@@ -124,10 +124,10 @@ wss.on('connection', (ws, req) => {
               return;
             }
 
+            // Accept announce and add to infoHashes
             if (!infoHashes.has(msg.a.infoHash)) {
               infoHashes.set(msg.a.infoHash, new Set());
             }
-            // Accept announce and add to infoHashes
             const infoHash = msg.a && msg.a.infoHash;
             if (infoHash && senderInfo) {
               const set = infoHashes.get(infoHash);

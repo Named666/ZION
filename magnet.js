@@ -110,8 +110,7 @@ export async function createTorrent(files, opts = {}, onProgress) {
   info.name = name;
   if (opts.private) info.private = 1;
   if (files.length === 1) info.length = files[0].size;
-  else info.files = files.map(f => ({ length: f.size, path: [f.webkitRelativePath || f.name] }));
-  const totalSize = files.reduce((a,f)=>a+f.size,0);
+  else info.files = files.map(f => ({ path: [f.webkitRelativePath || f.name], length: f.size }));
   // Set a default piece length of 16 KiB
   const DEFAULT_PIECE_LENGTH = 16384; // 16 KiB
   const pieceLength = opts.pieceLength || DEFAULT_PIECE_LENGTH;
@@ -127,8 +126,8 @@ export async function createTorrent(files, opts = {}, onProgress) {
 
   const meta = {
     info,
-    'creation date': opts.creationDate ? Math.floor(opts.creationDate/1000) : Math.floor(Date.now()/1000),
-    'created by': opts.createdBy || 'Anonymous',
+    'created': opts.creationDate ? Math.floor(opts.creationDate/1000) : Math.floor(Date.now()/1000),
+    'author': opts.author || 'Anonymous',
     encoding: 'UTF-8'
   };
   if (opts.comment) meta.comment = opts.comment;
