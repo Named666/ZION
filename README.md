@@ -23,8 +23,8 @@ ZION is a decentralized connectivity project that leverages Bitcoin public keys 
 *   `krpc.js`: Implements the KRPC protocol for communication between nodes.
 *   `peerWireProtocol.js`: Implements the Peer Wire Protocol for transferring data.
 *   `noble-secp256k1.js`: A lightweight and efficient implementation of the `secp256k1` elliptic curve cryptography used for key generation and signing.
-*   `torrentStreamer.js` & `torrentStreamUI.js`:  These components provide the functionality to stream torrents directly in the browser, with a UI overlay for progress and peer information.
-*   `magnet.js`: A utility for creating magnet links from files.
+*   `torrent.js`:  These provide the functionality to stream torrents directly in the browser, with a UI overlay for progress and peer information.
+*   `magnet.js`: A utility for creating magnet links from files and preparing metadata.
 *   `utils.js`: Contains various utility functions, including `bencode`/`bdecode` for data serialization.
 
 ## Getting Started
