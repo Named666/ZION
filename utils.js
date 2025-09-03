@@ -247,6 +247,10 @@ export function fromMnemonic(mnemonic) {
   return seed;
 }
 
+export function isMnemonic(candidate_string) {
+  return bip39.validateMnemonic(candidate_string, wordlist);
+}
+
 export function devlog(...args) {
   if (typeof window !== 'undefined' && window.devlogEnabled) {
       console.log(...args);
