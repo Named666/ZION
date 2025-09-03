@@ -1,11 +1,22 @@
 // zion.js
 
 import { EventEmitter } from 'events';
-import { XRPC } from './lib/xrpc.js';
-import { WebRTCManager } from "./webrtc.js";
 import { createTorrent, parseMagnet } from "./magnet.js";
-import { fromMnemonic, toMnemonic, isMnemonic } from './utils.js';
-import * as secp from './noble-secp256k1.js';
+import { fromMnemonic, toMnemonic, isMnemonic, fromHex, toHex } from './utils.js';
+import * as secp from '@noble/secp256k1';
+import { hmac } from '@noble/hashes/hmac';
+import { sha256 } from '@noble/hashes/sha256';
+import { DHT } from './lib/dht.js';
+
+if (!secp.utils || !secp.utils.sha256) {
+    // direct sha256 function used by noble
+    secp.utils.sha256 = sha256;
+    // provide a simple hmac wrapper expected by some noble internals
+    secp.utils.hmacSha256Sync = (key, ...msgs) => {
+        const msg = msgs.length === 1 ? msgs[0] : Uint8Array.from(msgs.reduce((acc, m) => acc.concat(Array.from(m)), []));
+        return hmac(sha256, key)(msg);
+    };
+}
 
 export class ZION extends EventEmitter {
 
@@ -23,23 +34,45 @@ export class ZION extends EventEmitter {
         this.id = this._derivepeerId(this.publicKey);
         this.idBuffer = this.publicKey.slice(0, 33);
 
+        // Secure signing function (encapsulates private key)
+        // Explicitly hash messages with sha256 and normalize signature/public key formats
+        this.signFunction = async (message) => {
+            const msgBytes = (message instanceof Uint8Array) ? message : new TextEncoder().encode(String(message));
+            const hash = sha256(msgBytes);
+            const sig = await secp.signAsync(hash, this.privateKey);
+            return sig;
+        };
+
+        this.verifyFunction = async (message, signature, publicKey) => {
+            const msgBytes = (message instanceof Uint8Array) ? message : new TextEncoder().encode(String(message));
+            const hash = sha256(msgBytes);
+            const sigArr = (signature instanceof Uint8Array) ? signature : new Uint8Array(signature);
+            const sig64 = (sigArr.length > 64) ? sigArr.slice(0, 64) : sigArr;
+            const pub = (publicKey instanceof Uint8Array) ? publicKey : new Uint8Array(publicKey);
+            return secp.verifyAsync(sig64, hash, pub);
+        };
+
         // ------ Networking ------
-        this.gateway = opts.gateway || ['ws://localhost:8001'];
-        this.webSockets = null;
-        this.socketReconnectInterval = opts.reconnectInterval || 6000; // 6 seconds
-        this._connectToGateway();
-
-        this.wrtc = new WebRTCManager(
-            this.id,
-            (id, dc) => {
-                // Handle new data channel
-            },
-            (id, state) => {
-                // Handle state changes
+        this.dht = new DHT(this.id, null, () => {
+            // DHT is ready
+        }, {
+            gateway: opts.gateway,
+            reconnectInterval: opts.reconnectInterval,
+            signFunction: this.signFunction,  // Pass signing function (not private key)
+            verifyFunction: this.verifyFunction, // Pass verification function
+            publicKey: this.publicKey,        // Public key is safe to pass
+            wrtcCallbacks: {
+                onDataChannel: (id, dc) => {
+                    // Handle new data channel
+                },
+                onStateChange: (id, state) => {
+                    // Handle state changes
+                }
             }
-        );
-
-        this.xrpcs = new Map();
+        });
+        if (opts.gateway) {
+            this.dht.connectToGateway();
+        }
 
         // ----- Package Management -----
         this.packages = new Map();
@@ -47,123 +80,42 @@ export class ZION extends EventEmitter {
     }
 
     seed(files, opts = {}, onProgress) {
-        // Create the torrent
+        // Create the package
         createTorrent(files, opts, onProgress).then(torrent => {
-            // Announce the new torrent to the DHT via xrpc
-            this.xrpcs.forEach(xrpc => {
+            // Announce the new package to the DHT via xrpc
+            this.dht.xrpcs.forEach(xrpc => {
                 xrpc.announce({ id: this.id, infoHash: torrent.infoHash });
             });
         });
     }
 
     peer(peerId) {
-        const offer = this.wrtc.createOfferBundle();
+        const offer = this.dht.wrtc.createOfferBundle();
         const msg = {
             id: this.id,
             peerId,
             offer
         };
-        this.xrpcs.forEach(xrpc => {
+        this.dht.xrpcs.forEach(xrpc => {
             xrpc.peer(peerId);
         });
     }
 
-    _connectToGateway() {
-        // Connect to the WebSocket gateway
-        if (!Array.isArray(this.gateway) || this.gateway.length === 0) return;
-
-        // Map to hold persistent sockets: url -> WebSocket
-        if (!this.webSockets) this.webSockets = new Map();
-
-        const maxOpen = 3;
-        const timeout = 2160;
-
-        const connect = (url, timeout) => {
-            return new Promise((resolve, reject) => {
-                let ws;
-                let start = Date.now();
-                
-                try {
-                    ws = new WebSocket(url);
-                } catch (err) {
-                    reject(err);
-                }
-
-                ws.onopen = () => {
-                    const openTime = Date.now() - start;
-
-                    const xrpc = new XRPC((msg) => {
-                        try {
-                            ws.send(JSON.stringify(msg));
-                        } catch (err) {
-                            console.error('[ZION] Error sending WebSocket message:', err);
-                        }
-                    }, this.id);
-
-                    clearTimeout(timeoutId);
-                    this.webSockets.set(url, ws);
-                    ws._xrpc = xrpc;
-                    resolve(ws);
-                };
-
-                ws.onmessage = (event) => {
-                // TODO: handle peerwire relay messages too ???
-                    try {
-                        const data = JSON.parse(event.data);
-                        if (ws._xrpc) {
-                            ws._xrpc._handleMessage(data);
-                        }
-                    } catch (err) {
-                        console.error('[ZION] Error parsing WebSocket message:', err);
-                    }
-                };
-
-                ws.onclose = () => {
-                    clearTimeout(timeoutId);
-                    this.webSockets.delete(url);
-                };
-
-                ws.onerror = (err) => {
-                    clearTimeout(timeoutId);
-                    reject(err);
-                };
-
-                const timeoutId = setTimeout(() => {
-                    ws.close();
-                    reject(new Error('Connection timed out'));
-                }, timeout);
-            });
-        }
-
-        for (let url of this.gateway) {
-            if (this.webSockets.size >= maxOpen) break;
-
-            // Skip if we already have an active or connecting socket to this tracker
-            if (this.webSockets.has(url)) {
-                const s = this.webSockets.get(url);
-                if (s && (s.readyState === WebSocket.OPEN || s.readyState === WebSocket.CONNECTING)) {
-                    continue;
-                }
-                // Clean up stale/closed socket entry so we can reconnect
-                this.webSockets.delete(url);
-            }
-
-            connect(url, timeout).then(ws => {
-                console.log('[ZION] Connected to tracker:', url);
-            }).catch(err => {
-                console.error('[ZION] Failed to connect to tracker:', url, err);
-            });
-        }
-    }
-
     _generatePrivateKey() {
-        self.privateKey = window.crypto.getRandomValues(new Uint8Array(32));
-        self.mnemonic = toMnemonic(self.privateKey);
-        return self.privateKey;
+        this.privateKey = crypto.getRandomValues(new Uint8Array(32));
+        this.mnemonic = toMnemonic(this.privateKey);
+        return this.privateKey;
     }
 
     _derivePublicKey(privateKey) {
-        this.publicKey = secp.getPublicKey(privateKey);
+        // ensure compressed (33 bytes) public key for consistent transport/verification
+        // noble-secp256k1: getPublicKey(privateKey, isCompressed = true)
+        try {
+            this.publicKey = secp.getPublicKey(privateKey, true);
+        } catch (e) {
+            // fallback if library signature differs
+            this.publicKey = secp.getPublicKey(privateKey);
+        }
         return this.publicKey;
     }
 

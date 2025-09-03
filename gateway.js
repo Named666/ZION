@@ -1,32 +1,19 @@
 import WebSocket, { WebSocketServer } from 'ws';
 import { createServer } from 'http';
-import * as secp from './noble-secp256k1.js';
-import { fromMnemonic, toMnemonic, isMnemonic, toHex } from './utils.js'
+import { fromMnemonic, toMnemonic, isMnemonic, toHex } from './utils.js';
 import { XRPC } from './lib/xrpc.js';
+import { ZION } from './zion.js';  // Import ZION class to make gateway a peer
 
-const _generatePrivateKey = () => {
-  const privateKey = secp.utils.randomPrivateKey();
-  return toHex(privateKey);
+// Instead of manual private key handling, use ZION's constructor
+const gatewayOpts = {
+  privateKey: process.env.SERVER_PRIVATE_KEY || process.argv[3] || undefined,  // Pass to ZION
+  gateway: null  // Gateway doesn't need an external gateway; it's the server
 };
+const gateway = new ZION(gatewayOpts);  // Instantiate ZION for peer functionality
 
-var serverPrivateKey = process.env.SERVER_PRIVATE_KEY || process.argv[3] || _generatePrivateKey();
-// Make sure to convert serverPrivateKey to a Uint8Array
-if (typeof serverPrivateKey === 'string') {
-  // Check if it's a mnemonic, a hex, or something else
-  if (isMnemonic(serverPrivateKey)) {
-    serverPrivateKey = fromMnemonic(serverPrivateKey);
-  } else if (/^[a-fA-F0-9]{64}$/.test(serverPrivateKey)) {
-    serverPrivateKey = Uint8Array.from(Buffer.from(serverPrivateKey, 'hex'));
-  } else {
-    serverPrivateKey = secp.utils.randomPrivateKey();
-  }
-
-}
-const serverPublicKey = await secp.getPublicKey(serverPrivateKey);
-const serverIdBuffer = serverPublicKey.slice(0, 33);
-const serverId = toHex(serverIdBuffer);
-
-console.log('[Server Identity] ', serverId);
+// Override or extend for WebSocket server
+gateway.serverId = gateway.id;  // Use ZION's ID
+console.log('[Server Identity] ', gateway.serverId);
 
 // initialize private key
 const PORT = process.env.PORT || process.argv[2] || 8001;
@@ -75,10 +62,13 @@ const server = createServer((req, res) => {
   }
 });
 
+// WebSocket server setup
 const wss = new WebSocketServer({ noServer: true });
 const statsClients = new Set();
-const infoHashes = new Map(); // infoHash -> Map of peerId -> { ws, lastSeen }
-const xrpcs = new Map();
+
+// Use ZION's DHT for infoHashes and peers (instead of manual Maps)
+const infoHashes = gateway.dht.infoHashes || new Map();  // Leverage ZION's DHT if available
+const xrpcs = gateway.dht.xrpcs || new Map();  // Use ZION's XRPC instances
 
 function getTrackerStats() {
   const infohashList = [];
@@ -97,30 +87,61 @@ function getTrackerStats() {
 }
 
 wss.on('connection', (ws, req) => {
-    // Check if this is a stats page client
-    if (req.url === '/stats-ws') {
-        statsClients.add(ws);
-        ws.send(JSON.stringify(getTrackerStats()));
-        ws.on('close', () => {
-        statsClients.delete(ws);
-        });
-        ws.on('error', () => {
-        statsClients.delete(ws);
-        });
-        return;
+  // Check if this is a stats page client
+  if (req.url === '/stats-ws') {
+      statsClients.add(ws);
+      ws.send(JSON.stringify(getTrackerStats()));
+      ws.on('close', () => {
+      statsClients.delete(ws);
+      });
+      ws.on('error', () => {
+      statsClients.delete(ws);
+      });
+      return;
+  }
+
+  ws.isAlive = true;
+
+  // Use ZION's XRPC for messaging
+  const xrpc = gateway.dht.xrpcs.get(gateway.id) || new XRPC((msg) => {
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch (err) {
+      console.error('[ZION] Error sending WebSocket message:', err);
+    }
+  }, gateway.serverId, gateway.publicKey, gateway.signFunction, gateway.verifyFunction);  // Pass signFunction and publicKey to XRPC constructor
+
+  // Announce self as a peer (now via ZION)
+  xrpc.announce({ id: gateway.serverId, infoHash: gateway.serverId });
+
+  ws.on('message', (data) => {
+    let msg;
+    try {
+      msg = JSON.parse(data);
+      console.log('[DHT] Received message:', msg.t, msg.y);
+    } catch (e) {
+      ws.send(JSON.stringify({ error: 'Invalid JSON' }));
+      return;
+    }
+    if (!msg || typeof msg !== 'object' || !msg.a) {
+      ws.send(JSON.stringify({ error: 'Invalid message format' }));
+      return;
     }
 
-    ws.isAlive = true;
+    // Process via ZION's DHT/XRPC
+    xrpc._handleMessage(msg);
+  });
 
-    const xrpc = new XRPC((msg) => {
-        try {
-            ws.send(JSON.stringify(msg));
-        } catch (err) {
-            console.error('[ZION] Error sending WebSocket message:', err);
-        }
-    }, serverId);
-    // Announce self to the new peer
-    xrpc.announce({ id: serverId, infoHash: serverId });
+  // Cleanup using ZION's peer management
+  ws.on('close', () => {
+    clearInterval(interval);
+    cleanupPeer(ws);  // Add a method in ZION/DHT to clean up
+  });
+  ws.on('error', () => {
+    clearInterval(interval);
+    cleanupPeer(ws);
+  });
+
 
     // After the user receives the self announce
     // they can request more information about the server.
@@ -133,105 +154,6 @@ wss.on('connection', (ws, req) => {
         ws.isAlive = false;
         ws.ping();
     }, 60000);
-});
-
-wss.on('pong', () => {
-    ws.isAlive = true;
-});
-
-wss.on('message', (data) => {
-    let msg;
-    try {
-        msg = JSON.parse(data);
-        console.log('[DHT] Received message:', msg.t, msg.q);
-    } catch (e) {
-        ws.send(JSON.stringify({ error: 'Invalid JSON' }));
-        return;
-    }
-    if (!msg || typeof msg !== 'object'|| !msg.a) {
-        ws.send(JSON.stringify({ error: 'Invalid message format' }));
-        return;
-    }
-
-    const senderId = msg.a.id;
-    let senderInfo = { ws, lastSeen: Date.now() };
-
-    // Process the message
-    switch (msg.t) {
-        case 'announce':
-            if (!senderId || !msg.a.infoHash) {
-                ws.send(JSON.stringify({ error: `Missing id or infoHash ${JSON.stringify(msg)}` }));
-                return;
-            }
-            const infoHash = msg.a.infoHash;
-
-            if (!infoHashes.has(infoHash)) {
-                infoHashes.set(infoHash, new Map());
-            }
-            const peersMap = infoHashes.get(infoHash);
-            // store/update by id
-            peersMap.set(senderId, senderInfo);
-
-            // build list of other peer ids for this infoHash
-            const otherPeerIds = Array.from(peersMap.keys()).filter(id => id !== senderId && id !== serverId);
-
-            // notify other peers about this announcer
-            for (const peerId of otherPeerIds) {
-                const peer = peersMap.get(peerId);
-                if (!peer || peer.ws.readyState !== WebSocket.OPEN) {
-                // Remove this peer entry
-                peersMap.delete(peerId);
-                continue;
-                }
-                try {
-                peer.ws.send(JSON.stringify({
-                    t: msg.t,
-                    y: 'announce',
-                    a: {
-                    id: senderId,
-                    infoHash,
-                    }
-                }));
-                } catch (e) {
-                peersMap.delete(peerId);
-                }
-            }
-
-            // respond to announcer with current peer ids (excluding self)
-            ws.send(JSON.stringify({
-                t: msg.t,
-                y: 'announce',
-                a: {
-                id: senderId,
-                infoHash,
-                peers: otherPeerIds
-                }
-            }));
-            break;
-        case 'scrape':
-            // Handle scrape messages
-            break;
-        default:
-            ws.send(JSON.stringify({ error: 'Unknown action' }));
-            return;
-    }
-
-    // cleanup on close/error: remove any entries that reference this ws
-    ws.on('close', () => {
-        clearInterval(interval);
-        for (const [infoHash, peersMap] of infoHashes.entries()) {
-            for (const [peerId, peer] of peersMap.entries()) {
-            if (peer.ws === ws) {
-                peersMap.delete(peerId);
-            }
-            }
-            if (peersMap.size === 0) infoHashes.delete(infoHash);
-        }
-    });
-    ws.on('error', () => {
-        clearInterval(interval);
-    });
-
 });
 
 
@@ -264,4 +186,17 @@ function cleanupPeer(ws) {
     }
   }
 }
+
+// Add WebSocket server to ZION for seeding/announcing
+// gateway.seed = (files, opts = {}, onProgress) => {
+//   // Extend ZION's seed to announce via WebSocket clients
+//   super.seed(files, opts, onProgress).then(torrent => {
+//     // Announce to all connected WebSocket peers
+//     wss.clients.forEach(client => {
+//       if (client.readyState === WebSocket.OPEN) {
+//         client.send(JSON.stringify({ type: 'announce', infoHash: torrent.infoHash, id: gateway.id }));
+//       }
+//     });
+//   });
+// };
 
