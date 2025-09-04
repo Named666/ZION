@@ -79,5 +79,3 @@ Identity Verification
 - Can optionally provide additional proof of identity, such as government-issued ID attestation (zKp), a social media profile, email address, or phone number.
 - Gateways and peers can control what information is shared and with whom by using dynamic access control lists (ACLs). (i.e. filter wallets with 0 BTC, require a minimum balance, must have verified email or phone, real name verification, etc.)
 
-
-

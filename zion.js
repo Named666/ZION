@@ -1,7 +1,7 @@
 // zion.js
 
 import { EventEmitter } from 'events';
-import { createTorrent, parseMagnet } from "./magnet.js";
+import { createPackage, parseMagnet } from "./magnet.js";
 import { fromMnemonic, toMnemonic, isMnemonic, fromHex, toHex } from './utils.js';
 import * as secp from '@noble/secp256k1';
 import { hmac } from '@noble/hashes/hmac';
@@ -81,24 +81,14 @@ export class ZION extends EventEmitter {
 
     seed(files, opts = {}, onProgress) {
         // Create the package
-        createTorrent(files, opts, onProgress).then(torrent => {
+        createPackage(files, opts, onProgress).then(package => {
             // Announce the new package to the DHT via xrpc
-            this.dht.xrpcs.forEach(xrpc => {
-                xrpc.announce({ id: this.id, infoHash: torrent.infoHash });
-            });
+            this.dht.announce({ id: this.id, infoHash: package.infoHash });
         });
     }
 
     peer(peerId) {
-        const offer = this.dht.wrtc.createOfferBundle();
-        const msg = {
-            id: this.id,
-            peerId,
-            offer
-        };
-        this.dht.xrpcs.forEach(xrpc => {
-            xrpc.peer(peerId);
-        });
+        this.dht.find_peer(peerId);
     }
 
     _generatePrivateKey() {

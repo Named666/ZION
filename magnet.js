@@ -102,8 +102,8 @@ async function buildPieces(files, pieceLength, onProgress) {
   return { pieces: pieceBuffers, length: total };
 }
 
-// main create-torrent
-export async function createTorrent(files, opts = {}, onProgress) {
+// main create package function
+export async function createPackage(files, opts = {}, onProgress) {
   opts = {...opts};
   const name = opts.name || (files.length === 1 ? files[0].name : `File - ${Date.now()}`);
   const info = {};
@@ -131,7 +131,7 @@ export async function createTorrent(files, opts = {}, onProgress) {
     encoding: 'UTF-8'
   };
   if (opts.comment) meta.comment = opts.comment;
-  // If trackers were provided, populate announce and announce-list per .torrent spec
+  // If trackers were provided, populate announce and announce-list per .package spec
   if (opts.trackers) {
     const trackers = Array.isArray(opts.trackers) ? opts.trackers.flat() : [opts.trackers];
     if (trackers.length > 0) {
@@ -140,7 +140,7 @@ export async function createTorrent(files, opts = {}, onProgress) {
     }
   }
 
-  // bencode() returns a Uint8Array; use it directly as the torrent bytes.
+  // bencode() returns a Uint8Array; use it directly as the package bytes.
   const be = bencode(meta);
   const beBuf = be;
   // Hash the raw bencoded 'info' dictionary bytes
@@ -163,5 +163,5 @@ export async function createTorrent(files, opts = {}, onProgress) {
   }
   // Return metadata in the shape DHT expects
   const metaOut = { raw: beBuf, parsed: meta, pieceLength };
-  return { torrent: beBuf, infoHash, magnet, trackers, meta: metaOut };
+  return { package: beBuf, infoHash, magnet, trackers, meta: metaOut };
 }
