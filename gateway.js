@@ -68,7 +68,6 @@ const statsClients = new Set();
 
 // Use ZION's DHT for infoHashes and peers (instead of manual Maps)
 const infoHashes = gateway.dht.infoHashes || new Map();  // Leverage ZION's DHT if available
-const xrpcs = gateway.dht.xrpcs || new Map();  // Use ZION's XRPC instances
 
 function getTrackerStats() {
   const infohashList = [];
@@ -103,16 +102,24 @@ wss.on('connection', (ws, req) => {
   ws.isAlive = true;
 
   // Use ZION's XRPC for messaging
-  const xrpc = gateway.dht.xrpcs.get(gateway.id) || new XRPC((msg) => {
+  const xrpc = new XRPC((msg) => {
     try {
       ws.send(JSON.stringify(msg));
     } catch (err) {
       console.error('[ZION] Error sending WebSocket message:', err);
     }
-  }, gateway.serverId, gateway.publicKey, gateway.signFunction, gateway.verifyFunction);  // Pass signFunction and publicKey to XRPC constructor
+  }, gateway.dht, () => ws.close());  // Pass DHT instance and close function
 
-  // Announce self as a peer (now via ZION)
+  // Announce Self to initiate session verification
   xrpc.announce({ id: gateway.serverId, infoHash: gateway.serverId });
+
+  // Listen for verification
+  xrpc.on('verified', (peerId) => {
+    console.log('[Gateway] Peer verified:', peerId);
+    gateway.dht.infoHashes.set(peerId, new Map());
+    gateway.dht.infoHashes.get(peerId).set(peerId, xrpc);
+
+  });
 
   ws.on('message', (data) => {
     let msg;
@@ -168,35 +175,18 @@ server.listen(PORT, () => {
 });
 
 
-
-
-
 function cleanupPeer(ws) {
+  // Remove peer from infoHashes
+  if (ws._xrpc && ws._xrpc.peerId) {
+    const peerId = ws._xrpc.peerId;
+    this.infoHashes.get(peerId).delete(peerId);
+  }
   // Remove peer from all infoHashes
-  for (const [infoHash, set] of infoHashes.entries()) {
-    for (const peer of set) {
-      if (peer.ws === ws) {
-        set.delete(peer);
-        break;
-      }
-    }
+  for (const [infoHash, peers] of infoHashes.entries()) {
+    peers.delete(ws._xrpc?.peerId);
     // If no peers left, remove the infoHash entry
-    if (set.size === 0) {
+    if (peers.size === 0) {
       infoHashes.delete(infoHash);
     }
   }
 }
-
-// Add WebSocket server to ZION for seeding/announcing
-// gateway.seed = (files, opts = {}, onProgress) => {
-//   // Extend ZION's seed to announce via WebSocket clients
-//   super.seed(files, opts, onProgress).then(torrent => {
-//     // Announce to all connected WebSocket peers
-//     wss.clients.forEach(client => {
-//       if (client.readyState === WebSocket.OPEN) {
-//         client.send(JSON.stringify({ type: 'announce', infoHash: torrent.infoHash, id: gateway.id }));
-//       }
-//     });
-//   });
-// };
-
