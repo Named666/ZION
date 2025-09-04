@@ -85,6 +85,15 @@ function getTrackerStats() {
   };
 }
 
+function broadcastStats() {
+  const stats = getTrackerStats();
+  for (const client of statsClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(JSON.stringify(stats));
+    }
+  }
+}
+
 wss.on('connection', (ws, req) => {
   // Check if this is a stats page client
   if (req.url === '/stats-ws') {
@@ -99,7 +108,7 @@ wss.on('connection', (ws, req) => {
       return;
   }
 
-  ws.isAlive = true;
+
 
   // Use ZION's XRPC for messaging
   const xrpc = new XRPC((msg) => {
@@ -116,9 +125,10 @@ wss.on('connection', (ws, req) => {
   // Listen for verification
   xrpc.on('verified', (peerId) => {
     console.log('[Gateway] Peer verified:', peerId);
+    ws.peerId = peerId;  // Store peerId on WebSocket for cleanup
     gateway.dht.infoHashes.set(peerId, new Map());
     gateway.dht.infoHashes.get(peerId).set(peerId, xrpc);
-
+    broadcastStats();  // Broadcast updated stats to all stats clients
   });
 
   ws.on('message', (data) => {
@@ -137,6 +147,24 @@ wss.on('connection', (ws, req) => {
 
     // Process via ZION's DHT/XRPC
     xrpc._handleMessage(msg);
+    if (msg.t === 'announce') {
+      broadcastStats();  // Broadcast updated stats after announce
+    }
+  });
+
+  ws.isAlive = true;
+  const interval = setInterval(() => {
+    // Check if the connection is still alive
+    if (!ws.isAlive) {
+      return ws.terminate();
+    }
+    // ping the client and if it returns no pong, terminate the connection
+    ws.isAlive = false;
+    ws.ping();
+  }, 6660);
+
+  ws.on('pong', () => {
+    ws.isAlive = true;
   });
 
   // Cleanup using ZION's peer management
@@ -149,18 +177,6 @@ wss.on('connection', (ws, req) => {
     cleanupPeer(ws);
   });
 
-
-    // After the user receives the self announce
-    // they can request more information about the server.
-    // First they get metadata, the receive a profile.json
-
-    const interval = setInterval(() => {
-        if (!ws.isAlive) {
-        return ws.terminate();
-        }
-        ws.isAlive = false;
-        ws.ping();
-    }, 60000);
 });
 
 
@@ -176,17 +192,16 @@ server.listen(PORT, () => {
 
 
 function cleanupPeer(ws) {
-  // Remove peer from infoHashes
-  if (ws._xrpc && ws._xrpc.peerId) {
-    const peerId = ws._xrpc.peerId;
-    this.infoHashes.get(peerId).delete(peerId);
-  }
-  // Remove peer from all infoHashes
-  for (const [infoHash, peers] of infoHashes.entries()) {
-    peers.delete(ws._xrpc?.peerId);
-    // If no peers left, remove the infoHash entry
-    if (peers.size === 0) {
-      infoHashes.delete(infoHash);
+  if (ws.peerId) {
+    const peerId = ws.peerId;
+    // Remove peer from all infoHashes
+    for (const [infoHash, peers] of infoHashes.entries()) {
+      peers.delete(peerId);
+      // If no peers left, remove the infoHash entry
+      if (peers.size === 0) {
+        infoHashes.delete(infoHash);
+      }
     }
+    broadcastStats();  // Broadcast updated stats after cleanup
   }
 }
