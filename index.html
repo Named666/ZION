@@ -55,7 +55,7 @@ window.devlogEnabled = true;
 // Import noble-secp256k1 if needed for DHT
 
 // Demo: create DHT node, pass connection state callback
-const dht = new DHT(null, 'ws://localhost:8080', handleConnectionStateChange);
+const dht = new DHT(null, 'ws://localhost:8001', handleConnectionStateChange);
 // Patch the WebRTCManager's onDataChannel to also update the peer list
 if (dht && dht.webrtc) {
     const origOnDataChannel = dht.webrtc.onDataChannel;

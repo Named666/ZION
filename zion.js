@@ -1,7 +1,7 @@
 // zion.js
 
 import { EventEmitter } from 'events';
-import { createPackage, parseMagnet } from "./magnet.js";
+import { createPackage, parseMagnet } from "./lib/magnet.js";
 import { fromMnemonic, toMnemonic, isMnemonic, fromHex, toHex } from './utils.js';
 import * as secp from '@noble/secp256k1';
 import { hmac } from '@noble/hashes/hmac';
@@ -22,7 +22,7 @@ export class ZION extends EventEmitter {
 
     /**
      * @param {Uint8Array|string} [opts.privateKey] - Optional 32-byte or mnemonic seed
-     * @param {string} [opts.gateway] - Optional WebSocket tracker URL
+     * @param {string[]} [opts.gateways] - Optional WebSocket tracker URLs
      */
     constructor (opts = {}) {
         super();
@@ -56,7 +56,7 @@ export class ZION extends EventEmitter {
         this.dht = new DHT(this.id, null, () => {
             // DHT is ready
         }, {
-            gateway: opts.gateway,
+            gateways: opts.gateways,
             reconnectInterval: opts.reconnectInterval,
             signFunction: this.signFunction,  // Pass signing function (not private key)
             verifyFunction: this.verifyFunction, // Pass verification function
@@ -70,7 +70,7 @@ export class ZION extends EventEmitter {
                 }
             }
         });
-        if (opts.gateway) {
+        if (opts.gateways && opts.gateways.length > 0) {
             this.dht.connectToGateway();
         }
 
@@ -81,10 +81,29 @@ export class ZION extends EventEmitter {
 
     seed(files, opts = {}, onProgress) {
         // Create the package
-        createPackage(files, opts, onProgress).then(package => {
-            // Announce the new package to the DHT via xrpc
-            this.dht.announce({ id: this.id, infoHash: package.infoHash });
+        createPackage(files, opts, onProgress).then(pkg => {
+            // Announce the new package to the DHT via sxrpc
+            this.dht.announce({ from: this.id, eid: pkg.infoHash });
         });
+    }
+
+    fetch(magnet, onProgress) {
+        const info_hash = parseMagnet(magnet);
+
+        this.dht.announce({ from: this.id, eid: info_hash }, (err, res) => {
+            if (err) {
+                console.error('Error announcing to DHT:', err);
+                return;
+            }
+            // Start fetching the package
+        });
+
+        // For simplicity, we create a dummy package object here
+        const pkg = {
+            infoHash: info_hash,
+            files: [], // This would be populated as files are fetched
+        };
+        this.packages.set(info_hash, pkg);
     }
 
     peer(peerId) {

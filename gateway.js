@@ -1,7 +1,7 @@
 import WebSocket, { WebSocketServer } from 'ws';
 import { createServer } from 'http';
 import { fromMnemonic, toMnemonic, isMnemonic, toHex } from './utils.js';
-import { XRPC } from './lib/xrpc.js';
+import { SXRPC } from './lib/sxrpc.js';
 import { ZION } from './zion.js';  // Import ZION class to make gateway a peer
 
 // Instead of manual private key handling, use ZION's constructor
@@ -31,11 +31,11 @@ const server = createServer((req, res) => {
           var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/stats-ws');
           ws.onmessage = function(e) {
             var stats = JSON.parse(e.data);
-            var html = '<p>infoHashes: ' + stats.infoHashes + ' | Peers: ' + stats.peers + '</p>';
-            html += '<table><thead><tr><th>InfoHash</th><th>Peer Count</th><th>Peer IDs</th></tr></thead><tbody>';
-            for (var i = 0; i < stats.infohashList.length; i++) {
-              var r = stats.infohashList[i];
-              html += '<tr><td>' + r.infoHash + '</td><td>' + r.count + '</td><td>' + r.ids.join(', ') + '</td></tr>';
+            var html = '<p>EIDs: ' + stats.eids + ' | Peers: ' + stats.peers + '</p>';
+            html += '<table><thead><tr><th>EID</th><th>Peer Count</th><th>Peer IDs</th></tr></thead><tbody>';
+            for (var i = 0; i < stats.eidList.length; i++) {
+              var r = stats.eidList[i];
+              html += '<tr><td>' + r.eid + '</td><td>' + r.count + '</td><td>' + r.ids.join(', ') + '</td></tr>';
             }
             html += '</tbody></table>';
             document.getElementById('stats').innerHTML = html;
@@ -66,22 +66,31 @@ const server = createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 const statsClients = new Set();
 
-// Use ZION's DHT for infoHashes and peers (instead of manual Maps)
-const infoHashes = gateway.dht.infoHashes || new Map();  // Leverage ZION's DHT if available
+// Use ZION's DHT for active EID records (instead of manual Maps)
+const eidRegistry = gateway.dht.activeEids || new Map();  // Leverage ZION's DHT if available
 
 function getTrackerStats() {
-  const infohashList = [];
-  let uniquePeers = new Set();
-  for (const [infoHash, peersMap] of infoHashes.entries()) {
-    const ids = Array.from(peersMap.keys());
-    ids.forEach(id => uniquePeers.add(id));
-    infohashList.push({ infoHash, count: ids.length, ids });
+  const eidList = [];
+  const uniquePeers = new Set();
+  for (const [eid, record] of eidRegistry.entries()) {
+    let peerSet = record?.peers;
+    if (!(peerSet instanceof Set)) {
+      peerSet = new Set(peerSet || []);
+      if (record) {
+        record.peers = peerSet;
+      }
+    }
+    const ids = Array.from(peerSet);
+    ids.forEach(id => {
+      if (id) uniquePeers.add(id);
+    });
+    eidList.push({ eid, count: ids.length, ids });
   }
   // Count all unique peer IDs
   return {
-    infoHashes: infoHashes.size,
+    eids: eidRegistry.size,
     peers: uniquePeers.size,
-    infohashList
+    eidList
   };
 }
 
@@ -108,10 +117,8 @@ wss.on('connection', (ws, req) => {
       return;
   }
 
-
-
-  // Use ZION's XRPC for messaging
-  const xrpc = new XRPC((msg) => {
+  // Use ZION's SXRPC for messaging
+  const sxrpc = new SXRPC((msg) => {
     try {
       ws.send(JSON.stringify(msg));
     } catch (err) {
@@ -120,14 +127,14 @@ wss.on('connection', (ws, req) => {
   }, gateway.dht, () => ws.close());  // Pass DHT instance and close function
 
   // Announce Self to initiate session verification
-  xrpc.announce({ id: gateway.serverId, infoHash: gateway.serverId });
+  sxrpc.announce({ from: gateway.serverId, eid: gateway.serverId });
 
   // Listen for verification
-  xrpc.on('verified', (peerId) => {
+  sxrpc.on('verified', (peerId) => {
     console.log('[Gateway] Peer verified:', peerId);
     ws.peerId = peerId;  // Store peerId on WebSocket for cleanup
-    gateway.dht.infoHashes.set(peerId, new Map());
-    gateway.dht.infoHashes.get(peerId).set(peerId, xrpc);
+    sxrpc.peerId = peerId;
+    gateway.dht.peerSXRPC.set(peerId, sxrpc);
     broadcastStats();  // Broadcast updated stats to all stats clients
   });
 
@@ -145,8 +152,8 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
-    // Process via ZION's DHT/XRPC
-    xrpc._handleMessage(msg);
+    // Process via ZION's DHT/SXRPC
+    sxrpc._handleMessage(msg);
     if (msg.t === 'announce') {
       broadcastStats();  // Broadcast updated stats after announce
     }
@@ -194,14 +201,24 @@ server.listen(PORT, () => {
 function cleanupPeer(ws) {
   if (ws.peerId) {
     const peerId = ws.peerId;
-    // Remove peer from all infoHashes
-    for (const [infoHash, peers] of infoHashes.entries()) {
-      peers.delete(peerId);
-      // If no peers left, remove the infoHash entry
-      if (peers.size === 0) {
-        infoHashes.delete(infoHash);
+    // Remove peer from all known EIDs
+    for (const [eid, record] of eidRegistry.entries()) {
+      let peerSet = record?.peers;
+      if (!(peerSet instanceof Set)) {
+        peerSet = new Set(peerSet || []);
+        if (record) {
+          record.peers = peerSet;
+        }
+      }
+      if (!peerSet.delete(peerId)) {
+        continue;
+      }
+      // If no peers left and we are not the local owner, remove the eid entry
+      if (peerSet.size === 0 && !record?.local) {
+        eidRegistry.delete(eid);
       }
     }
+    gateway.dht.peerSXRPC.delete(peerId);
     broadcastStats();  // Broadcast updated stats after cleanup
   }
 }

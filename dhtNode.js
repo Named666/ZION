@@ -1,7 +1,7 @@
 // dhtNode.js
 
-import { RoutingTable } from './routingTable.js';
-import { WebRTCManager } from './webrtc.js';
+import { RoutingTable } from './lib/routingTable.js';
+import { WebRTCManager } from './lib/webrtc.js';
 import { bdecode, bencode, EventEmitter, devlog, toHex, toMnemonic } from './utils.js';
 import { KRPC } from './krpc.js';
 import { PeerWireProtocol, PWP_MSG } from './peerWireProtocol.js';
@@ -35,7 +35,7 @@ export class DHT extends EventEmitter {
         this._peerUploadedWindows = new Map(); // peerId -> [{ts, bytes}, ...]
         this._optimisticUnchoke = null;
         this._lastUnchoked = new Set();
-        this.maxUploads = 4; // number of unchoke slots (not counting optimistic)
+        this.maxUploads = 6; // number of unchoke slots (not counting optimistic)
 
         // --- WebRTC ---
         // Allow passing a callback for connection state changes
