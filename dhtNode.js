@@ -2,11 +2,11 @@
 
 import { RoutingTable } from './lib/routingTable.js';
 import { WebRTCManager } from './lib/webrtc.js';
-import { bdecode, bencode, EventEmitter, devlog, toHex, toMnemonic } from './utils.js';
+import { bdecode, bencode, EventEmitter, devlog, toHex, toMnemonic } from './lib/utils.js';
 import { KRPC } from './krpc.js';
 import { PeerWireProtocol, PWP_MSG } from './peerWireProtocol.js';
 import * as secp from './noble-secp256k1.js';
-import { parseMagnet } from './magnet.js';
+import { parseMagnet } from './lib/magnet.js';
 
 
 // DHT class: Custom EventEmitter-based, WebTorrent-style API
@@ -146,7 +146,6 @@ export class DHT extends EventEmitter {
         this.addPeer(peerInfo);
     }
     
-
     /**
      * Retrieve the current peer list for a topic/content from the WebSocket tracker,
      * falling back to DHT KRPC announce if the tracker is unavailable or times out.
@@ -395,7 +394,7 @@ export class DHT extends EventEmitter {
      * @param {string|null} trackerUrl - Optional WebSocket tracker URL
      * @param {function(string, string):void} onConnectionStateChange - Callback for connection state changes
      */
-
+    
 
     // --- Piece Protocol Messaging (PWP) ---
     sendPieceMessage(toNodeId, type, infoHash, payload = {}) {
@@ -842,6 +841,8 @@ export class DHT extends EventEmitter {
                 break;
         }
     }
+
+
     // Convert raw bitfield bytes to a per-piece availability array (Uint8Array of 0/1)
     _normalizeBitfield(raw, totalPieces) {
         if (!raw || !totalPieces) return new Uint8Array(0);

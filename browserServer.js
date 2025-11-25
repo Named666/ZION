@@ -1,9 +1,9 @@
-// Minimal BrowserServer helper for the page to respond to the sw-webtorrent.js ServiceWorker
+// Minimal BrowserServer helper for the page to respond to the sw-zion.js ServiceWorker
 // Usage:
 //   import { createBrowserServer, registerSW } from './browserServer.js'
-//   await registerSW('/sw-webtorrent.js')
-//   const server = createBrowserServer({ pathname: '/webtorrent' })
-//   server.attachTorrent(torrent) // torrent is your Torrent instance from this repo
+//   await registerSW('/sw-zion.js')
+//   const server = createBrowserServer({ pathname: '/eid' })
+//   server.attachPackage(pkg) // pkg is your Package instance from this repo
 
 export function registerSW(swUrl) {
   if (!('serviceWorker' in navigator)) return Promise.reject(new Error('ServiceWorker unsupported'))
@@ -11,59 +11,59 @@ export function registerSW(swUrl) {
 }
 
 export function createBrowserServer(opts = {}) {
-  const pathname = opts.pathname || '/webtorrent'
+  const pathname = opts.pathname || '/eid'
   const pending = new Set()
 
   // Listen for ServiceWorker messages
   navigator.serviceWorker.addEventListener('message', async (ev) => {
     const data = ev.data
   console.debug && console.debug('[browserServer] sw message', data, 'ports=', ev.ports && ev.ports.length)
-    if (!data || data.type !== 'webtorrent' || !ev.ports || !ev.ports.length) return
+    if (!data || data.type !== 'eid' || !ev.ports || !ev.ports.length) return
     const port = ev.ports[0]
     handleRequest(data, port).catch(err => {
       try { port.postMessage(null) } catch (e) {}
     })
   })
 
-  // Map of active torrents by infoHash or file path
-  const torrents = new Map()
+  // Map of active pkgs by eid or file path
+  const pkgs = new Map()
 
-  function attachTorrent(torrent, opts = {}) {
-    // store by infoHash for lookup
-    if (!torrent || !torrent.infoHash) throw new Error('Torrent must have infoHash')
-    torrents.set(torrent.infoHash, { torrent, opts })
+  function attachPackage(pkg, opts = {}) {
+    // store by eid for lookup
+    if (!pkg || !pkg.eid) throw new Error('Package must have eid')
+    pkgs.set(pkg.eid, { pkg, opts })
   }
 
-  function detachTorrent(torrent) {
-    if (!torrent) return
-    torrents.delete(torrent.infoHash)
+  function detachPackage(pkg) {
+    if (!pkg) return
+    pkgs.delete(pkg.eid)
   }
 
   async function handleRequest(req, port) {
-    // req.url will contain /webtorrent/<infoHash>/<path>
+    // req.url will contain /eid/<eid>/<path>
     try {
   console.debug && console.debug('[browserServer] handleRequest', req.url)
       const u = new URL(req.url)
-  const rel = u.pathname.slice(pathname.length + 1) // strip prefix '/webtorrent/'
+  const rel = u.pathname.slice(pathname.length + 1) // strip prefix '/eid/'
   const parts = rel.split('/').filter(Boolean)
-  const infoHash = parts.shift()
-  // parts.join will be percent-encoded (e.g. spaces -> %20). Decode to match file names stored in torrent.fileList
+  const eid = parts.shift()
+  // parts.join will be percent-encoded (e.g. spaces -> %20). Decode to match file names stored in pkg.fileList
   const rawPath = parts.join('/')
   let filePath = rawPath
   try { filePath = decodeURIComponent(rawPath) } catch (e) { /* leave as-is if decode fails */ }
 
-      const entry = torrents.get(infoHash)
-  console.debug && console.debug('[browserServer] looking up torrent for', infoHash, 'found=', !!entry)
+      const entry = pkgs.get(eid)
+  console.debug && console.debug('[browserServer] looking up pkg for', eid, 'found=', !!entry)
       if (!entry) {
         port.postMessage({ status: 404, headers: { 'Content-Type': 'text/plain' }, body: 'NOTFOUND' })
         port.postMessage(null)
         return
       }
 
-      const torrent = entry.torrent
-      // Robustly find the file info inside the torrent matching filePath.
+      const pkg = entry.pkg
+      // Robustly find the file info inside the pkg matching filePath.
       // Try several strategies to tolerate percent-encoding, folder prefixes, and case differences.
-      const list = Array.isArray(torrent.fileList) ? torrent.fileList : []
+      const list = Array.isArray(pkg.fileList) ? pkg.fileList : []
       let file = null
       // exact match by name
       file = list.find(f => (f.name || f.path || '') === filePath)
@@ -108,7 +108,7 @@ export function createBrowserServer(opts = {}) {
         return 'application/octet-stream'
       }
 
-  const contentType = torrent.mimeType || getMime(file.name || file.path || filePath)
+  const contentType = pkg.mimeType || getMime(file.name || file.path || filePath)
       // Common response headers
       const headers = {
         'Content-Type': contentType,
@@ -228,18 +228,18 @@ export function createBrowserServer(opts = {}) {
       }
 
       // Prefer async iterator if the Torrent exposes fileStream. However some
-      // torrents may not have metadata yet (so fileStream cannot compute ranges
+      // pkgs may not have metadata yet (so fileStream cannot compute ranges
       // or will return untrimmed data). Wait a short time for metadata to arrive
       // and then prefer fileStream to ensure the response respects file byte
       // boundaries (important for non-fragmented MP4s where moov atom is at end).
       let usedIterator = false
-      if (typeof torrent.fileStream === 'function') {
+      if (typeof pkg.fileStream === 'function') {
         try {
           // If metadata isn't ready, wait up to 1500ms for it.
-          if (!torrent.metadataReady && typeof torrent._metadataPromise === 'object' && typeof torrent._resolveMetadata === 'function') {
-            try { await Promise.race([torrent._metadataPromise, new Promise(r => setTimeout(r, 1500))]) } catch (e) {}
+          if (!pkg.metadataReady && typeof pkg._metadataPromise === 'object' && typeof pkg._resolveMetadata === 'function') {
+            try { await Promise.race([pkg._metadataPromise, new Promise(r => setTimeout(r, 1500))]) } catch (e) {}
           }
-          const iterator = torrent.fileStream(file.name, range)
+          const iterator = pkg.fileStream(file.name, range)
           if (iterator && typeof iterator[Symbol.asyncIterator] === 'function') {
             usedIterator = true
             for await (const chunk of iterator) {
@@ -254,13 +254,13 @@ export function createBrowserServer(opts = {}) {
         }
       }
       if (!usedIterator) {
-        // Stream pieces: use torrent.pieces Map which stores Uint8Array chunks by relIndex
+        // Stream pieces: use pkg.pieces Map which stores Uint8Array chunks by relIndex
         // Compute start/end piece indices for the file
-        const startPiece = Math.floor(file.offset / torrent.pieceLength) - (torrent.filePieceRange?.start || 0)
-        const endPiece = Math.ceil((file.offset + file.length) / torrent.pieceLength) - 1 - (torrent.filePieceRange?.start || 0)
+        const startPiece = Math.floor(file.offset / pkg.pieceLength) - (pkg.filePieceRange?.start || 0)
+        const endPiece = Math.ceil((file.offset + file.length) / pkg.pieceLength) - 1 - (pkg.filePieceRange?.start || 0)
 
         for (let i = startPiece; i <= endPiece; i++) {
-          const chunk = torrent.pieces.get(i)
+          const chunk = pkg.pieces.get(i)
           if (chunk) {
             // Post chunk to worker (structured clone)
             console.debug && console.debug('[browserServer] posting piece', i, 'len=', chunk.length)
@@ -268,9 +268,9 @@ export function createBrowserServer(opts = {}) {
               try { port.postMessage(chunk) } catch (err) {}
             }
           } else {
-            // If missing, wait until piece arrives or torrent done
-            await waitForPiece(torrent, i)
-            const c = torrent.pieces.get(i)
+            // If missing, wait until piece arrives or pkg done
+            await waitForPiece(pkg, i)
+            const c = pkg.pieces.get(i)
             if (c) {
               console.debug && console.debug('[browserServer] posting awaited piece', i, 'len=', c.length)
               try { port.postMessage(c) } catch (e) { try { port.postMessage(c) } catch (err) {} }
@@ -286,7 +286,7 @@ export function createBrowserServer(opts = {}) {
     }
   }
 
-  function waitForPiece(torrent, index) {
+  function waitForPiece(pkg, index) {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         resolve()
@@ -294,22 +294,22 @@ export function createBrowserServer(opts = {}) {
       const onPiece = (relIndex) => {
         if (relIndex === index) {
           clearTimeout(timeout)
-          torrent.node.off('download', downloadHandler)
+          pkg.node.off('download', downloadHandler)
           resolve()
         }
       }
       const downloadHandler = (pieceIndex, data, totalPieces, ih) => {
-        // normalize signature like torrent._downloadHandler does
+        // normalize signature like pkg._downloadHandler does
         let abs
         if (typeof pieceIndex === 'number') abs = pieceIndex
         else if (pieceIndex && typeof pieceIndex === 'object' && pieceIndex.index) abs = pieceIndex.index
         // Map abs to rel
-        const rel = abs - (torrent.filePieceRange ? torrent.filePieceRange.start : 0)
+        const rel = abs - (pkg.filePieceRange ? pkg.filePieceRange.start : 0)
         if (rel === index) onPiece(rel)
       }
-      try { torrent.node.on('download', downloadHandler) } catch (e) { resolve() }
+      try { pkg.node.on('download', downloadHandler) } catch (e) { resolve() }
     })
   }
 
-  return { pathname, attachTorrent, detachTorrent }
+  return { pathname, attachPackage, detachPackage }
 }

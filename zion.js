@@ -2,7 +2,7 @@
 
 import { EventEmitter } from 'events';
 import { createPackage, parseMagnet } from "./lib/magnet.js";
-import { fromMnemonic, toMnemonic, isMnemonic, fromHex, toHex } from './utils.js';
+import { fromMnemonic, toMnemonic, isMnemonic, fromHex, toHex } from './lib/utils.js';
 import * as secp from '@noble/secp256k1';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
@@ -83,27 +83,89 @@ export class ZION extends EventEmitter {
         // Create the package
         createPackage(files, opts, onProgress).then(pkg => {
             // Announce the new package to the DHT via sxrpc
-            this.dht.announce({ from: this.id, eid: pkg.infoHash });
+            try {
+                this.dht.announce(pkg.eid);
+            } catch (err) {
+                console.error('[ZION] Failed to announce seeded package', err);
+            }
+        }).catch(err => {
+            console.error('[ZION] Failed to create package for seeding', err);
         });
     }
 
-    fetch(magnet, onProgress) {
-        const info_hash = parseMagnet(magnet);
+    async fetch(magnet, onProgress) {
+        const eid = parseMagnet(magnet);
 
-        this.dht.announce({ from: this.id, eid: info_hash }, (err, res) => {
-            if (err) {
-                console.error('Error announcing to DHT:', err);
-                return;
-            }
-            // Start fetching the package
-        });
-
-        // For simplicity, we create a dummy package object here
+        // Ensure local bookkeeping for the package
         const pkg = {
-            infoHash: info_hash,
+            eid,
             files: [], // This would be populated as files are fetched
+            connections: new Map(),
         };
-        this.packages.set(info_hash, pkg);
+        this.packages.set(eid, pkg);
+
+        try {
+            // Announce interest so connected peers can relay offers back to us
+            this.dht.announce(eid, (err) => {
+                if (err) {
+                    console.error('[ZION] Error announcing interest to DHT:', err);
+                }
+            });
+        } catch (err) {
+            console.error('[ZION] Failed to announce interest', err);
+        }
+
+        try {
+            const peers = await this.dht.requestPeers(eid);
+            if (Array.isArray(peers) && peers.length > 0) {
+                const targets = peers.filter(peerId => peerId && peerId !== this.id);
+                if (targets.length === 0) {
+                    console.debug('[ZION] requestPeers returned only self or empty list for', eid);
+                }
+
+                const connectTasks = targets.map(peerId =>
+                    this.dht.find_peer(peerId)
+                        .then(sxrpc => ({ peerId, sxrpc }))
+                        .catch(error => ({ peerId, error }))
+                );
+
+                const results = await Promise.all(connectTasks);
+                const connectedPeers = [];
+                const failedPeers = [];
+
+                for (const result of results) {
+                    if (result?.sxrpc) {
+                        pkg.connections.set(result.peerId, result.sxrpc);
+                        connectedPeers.push(result.peerId);
+                    } else if (result?.error) {
+                        failedPeers.push(result);
+                    }
+                }
+
+                if (connectedPeers.length > 0) {
+                    console.info('[ZION] Established WebRTC connections', { eid, peers: connectedPeers });
+                }
+                if (failedPeers.length > 0) {
+                    for (const { peerId, error } of failedPeers) {
+                        console.warn('[ZION] find_peer failed for peer', peerId, error);
+                    }
+                }
+            } else {
+                console.debug('[ZION] No peers discovered for', eid);
+            }
+        } catch (err) {
+            console.error('[ZION] Failed to request peers for', eid, err);
+        }
+
+        if (typeof onProgress === 'function') {
+            try {
+                onProgress({ eid, status: 'discovering' });
+            } catch (err) {
+                console.error('[ZION] fetch progress callback error', err);
+            }
+        }
+
+        return pkg;
     }
 
     peer(peerId) {

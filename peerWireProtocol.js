@@ -10,7 +10,7 @@ const EXT_MSG_ID = 20; // Extension protocol message id
 
 // --- Debug logging helpers ---
 const PWP_TAG = '[PWP]';
-import { bencode, bdecodePrefix } from './utils.js';
+import { bencode, bdecodePrefix } from './lib/utils.js';
 const safeConsole = (method, ...args) => {
     try {
         if (typeof console !== 'undefined' && typeof console[method] === 'function') console[method](...args);

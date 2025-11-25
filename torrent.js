@@ -3,8 +3,8 @@
 // Modular torrent streaming for any media element (video, img, audio, etc.)
 
 import { DHT } from './dhtNode.js';
-import { devlog } from './utils.js';
-import { parseMagnet } from './magnet.js';
+import { devlog } from './lib/utils.js';
+import { parseMagnet } from './lib/magnet.js';
 
 import { registerSW, createBrowserServer } from './browserServer.js'
 

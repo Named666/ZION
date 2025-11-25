@@ -1,6 +1,6 @@
 import WebSocket, { WebSocketServer } from 'ws';
 import { createServer } from 'http';
-import { fromMnemonic, toMnemonic, isMnemonic, toHex } from './utils.js';
+import { fromMnemonic, toMnemonic, isMnemonic, toHex } from './lib/utils.js';
 import { SXRPC } from './lib/sxrpc.js';
 import { ZION } from './zion.js';  // Import ZION class to make gateway a peer
 
@@ -126,7 +126,7 @@ wss.on('connection', (ws, req) => {
     }
   }, gateway.dht, () => ws.close());  // Pass DHT instance and close function
 
-  // Announce Self to initiate session verification
+  // Announce self to initiate session verification
   sxrpc.announce({ from: gateway.serverId, eid: gateway.serverId });
 
   // Listen for verification

@@ -1,5 +1,5 @@
 // krpc.js
-import { devlog } from './utils.js';
+import { devlog } from './lib/utils.js';
 
 export class KRPC {
     /**
