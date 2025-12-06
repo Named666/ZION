@@ -1,5 +1,556 @@
-import { DHT } from "./dhtNode.js";
-import { toHex, fromHex, fromMnemonic, toMnemonic } from "./lib/utils.js";
-import { Torrent } from "./torrent.js";
+// index.js
+
+import { EventEmitter } from 'events';
 import { createPackage, parseMagnet, createRoom } from "./lib/magnet.js";
-export { DHT, toHex, fromHex, parseMagnet, createRoom, Torrent, createPackage };
+import { Package } from './lib/package.js';
+import { fromMnemonic, toMnemonic, isMnemonic, toHex } from './lib/utils.js';
+import { encryptWithSharedKey, decryptWithSharedKey, deriveSharedKey } from './lib/encryption.js';
+import * as secp from '@noble/secp256k1';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { DHT } from './lib/dht.js';
+import { createBrowserServer, registerSW } from './lib/browserServer.js';
+
+if (!secp.utils || !secp.utils.sha256) {
+    // direct sha256 function used by noble
+    secp.utils.sha256 = sha256;
+    // provide a simple hmac wrapper expected by some noble internals
+    secp.utils.hmacSha256Sync = (key, ...msgs) => {
+        const msg = msgs.length === 1 ? msgs[0] : Uint8Array.from(msgs.reduce((acc, m) => acc.concat(Array.from(m)), []));
+        return hmac(sha256, key)(msg);
+    };
+}
+
+export class ZION extends EventEmitter {
+
+    /**
+     * @param {Uint8Array|string} [opts.privateKey] - Optional 32-byte or mnemonic seed
+     * @param {string[]} [opts.gateways] - Optional WebSocket tracker URLs
+     */
+    constructor (opts = {}) {
+        super();
+
+        // ------ Identity ------
+        this.privateKey = opts.privateKey || this._generatePrivateKey();
+        this.mnemonic = toMnemonic(this.privateKey);
+        this.publicKey = this._derivePublicKey(this.privateKey);
+        this.id = this._derivepeerId(this.publicKey);
+        this.idBuffer = this.publicKey.slice(0, 33);
+
+        // Secure signing function (encapsulates private key)
+        // Explicitly hash messages with sha256 and normalize signature/public key formats
+        this.signFunction = async (message) => {
+            const msgBytes = (message instanceof Uint8Array) ? message : new TextEncoder().encode(String(message));
+            const hash = sha256(msgBytes);
+            const sig = await secp.signAsync(hash, this.privateKey);
+            return sig;
+        };
+
+        this.verifyFunction = async (message, signature, publicKey) => {
+            const msgBytes = (message instanceof Uint8Array) ? message : new TextEncoder().encode(String(message));
+            const hash = sha256(msgBytes);
+            const sigArr = (signature instanceof Uint8Array) ? signature : new Uint8Array(signature);
+            const sig64 = (sigArr.length > 64) ? sigArr.slice(0, 64) : sigArr;
+            const pub = (publicKey instanceof Uint8Array) ? publicKey : new Uint8Array(publicKey);
+            return secp.verifyAsync(sig64, hash, pub);
+        };
+
+        // ------ Networking ------
+        this.dht = new DHT(this.id, null, () => {
+            // DHT is ready
+        }, {
+            gateways: opts.gateways,
+            reconnectInterval: opts.reconnectInterval,
+            signFunction: this.signFunction,  // Pass signing function (not private key)
+            verifyFunction: this.verifyFunction, // Pass verification function
+            getSharedSecret: (...args) => this.deriveSharedKey(...args),
+            encrypt: (...args) => this.encryptWithPeer(...args),
+            decrypt: (...args) => this.decryptFromPeer(...args),
+            publicKey: this.publicKey,        // Public key is safe to pass
+            wrtcCallbacks: {
+                onDataChannel: (id, dc) => {
+                    // Handle new data channel
+                },
+                onStateChange: (id, state) => {
+                    // Handle state changes
+                }
+            }
+        });
+        if (opts.gateways && opts.gateways.length > 0) {
+            this.dht.connectToGateway();
+        }
+
+        // ----- Package Management -----
+        this.packages = new Map();
+        this.peerPackages = new Map();
+        this.packagePeers = new Map();
+        this.pendingPeerConnections = new Map();
+
+        this._bindDhtEventHandlers();
+
+    }
+
+    async seed(files, opts = {}, onProgress) {
+        if (!Array.isArray(files) || files.length === 0) {
+            throw new Error('seed requires a non-empty array of File/Blob objects');
+        }
+
+        const emitProgress = this._wrapProgressCallback(onProgress);
+        const hashingProgress = emitProgress ? (processed, total) => emitProgress({ type: 'hash', processed, total }) : undefined;
+
+        try {
+            console.log('[ZION] seed: creating package from', files.length, 'files');
+            const built = await createPackage(files, opts, hashingProgress);
+            console.log('[ZION] seed: package created with eid', built.eid);
+            
+            const meta = { ...built.meta, isLocal: true };
+            const pkg = new Package(built.eid, this, {
+                magnet: built.magnet,
+                trackers: built.trackers,
+                meta,
+                filesSource: files
+            });
+
+            this._registerPackage(pkg);
+            this._wirePackageProgress(pkg, emitProgress);
+            this.emit('package', pkg);
+
+            const importProgress = emitProgress ? (evt) => emitProgress({ ...evt, type: evt.type || 'import', eid: pkg.eid }) : undefined;
+            await pkg.importFiles(files, importProgress);
+            console.log('[ZION] seed: files imported, now announcing');
+
+            try {
+                await this.dht.announce(pkg.eid);
+                console.log('[ZION] seed: announced eid', pkg.eid);
+            } catch (err) {
+                console.error('[ZION] Failed to announce seeded package', err);
+            }
+
+            emitProgress?.({ type: 'ready', eid: pkg.eid, status: 'seeding' });
+            return pkg;
+        } catch (err) {
+            console.error('[ZION] Failed to create package for seeding', err);
+            throw err;
+        }
+    }
+
+    async fetch(target, onProgress) {
+        const emitProgress = this._wrapProgressCallback(onProgress);
+        const request = this._normalizeFetchTarget(target);
+        console.log('[ZION] fetch', { eid: request.eid, magnet: request.magnet });
+        let pkg = this.packages.get(request.eid);
+
+        if (!pkg) {
+            pkg = new Package(request.eid, this, {
+                magnet: request.magnet,
+                trackers: request.trackers,
+                meta: request.meta || null,
+                mode: 'downloading'
+            });
+            this._registerPackage(pkg);
+            this.emit('package', pkg);
+        }
+
+        this._wirePackageProgress(pkg, emitProgress);
+        emitProgress?.({ type: 'status', eid: pkg.eid, status: 'discovering' });
+
+        try {
+            console.log('[ZION] fetch: requesting peers for', pkg.eid);
+            const peers = await this.dht.requestPeers(pkg.eid);
+            console.log('[ZION] fetch: got peers', peers);
+            this._handleDiscoveredPeers(pkg.eid, peers);
+        } catch (err) {
+            console.error('[ZION] Failed to request peers for', pkg.eid, err);
+        }
+
+        return pkg;
+    }
+
+    _bindDhtEventHandlers() {
+        if (!this.dht) return;
+        this.dht.on('peers', ({ eid, peers }) => this._handleDiscoveredPeers(eid, peers));
+        this.dht.on('pwp-handshake', (evt) => this._handlePwpHandshake(evt));
+        this.dht.on('pwp-message', (evt) => this._handlePwpMessage(evt));
+        this.dht.on('peer-wire-closed', ({ peerId }) => this._handlePeerWireClosed(peerId));
+    }
+
+    _registerPackage(pkg) {
+        if (!pkg || !pkg.eid) return pkg;
+        const key = typeof pkg.eid === 'string' ? pkg.eid.toLowerCase() : pkg.eid;
+        if (!this.packages.has(key)) {
+            this.packages.set(key, pkg);
+        }
+        if (!this.packagePeers.has(key)) {
+            this.packagePeers.set(key, new Set());
+        }
+        // Auto-attach to server if it exists
+        if (this._server) {
+            try {
+                this._server.attachPackage(pkg);
+            } catch (err) {
+                console.warn('[ZION] Failed to attach package to server', err);
+            }
+        }
+        return pkg;
+    }
+
+    _wrapProgressCallback(onProgress) {
+        if (typeof onProgress !== 'function') return null;
+        return (payload) => {
+            try {
+                onProgress(payload);
+            } catch (err) {
+                console.error('[ZION] progress callback error', err);
+            }
+        };
+    }
+
+    _wirePackageProgress(pkg, emitProgress) {
+        if (!pkg || typeof emitProgress !== 'function') return;
+        const metadataHandler = () => emitProgress({ type: 'metadata', eid: pkg.eid, files: pkg.fileList, length: pkg.length, pieceLength: pkg.pieceLength });
+        const pieceHandler = (index, buffer) => emitProgress({ type: 'piece', eid: pkg.eid, index, length: buffer?.length || 0 });
+        const doneHandler = () => emitProgress({ type: 'done', eid: pkg.eid });
+        pkg.once('metadata', metadataHandler);
+        pkg.on('piece', pieceHandler);
+        pkg.once('done', doneHandler);
+    }
+
+    _normalizeFetchTarget(target) {
+        if (!target) {
+            throw new Error('fetch requires a magnet URI or eid');
+        }
+
+        let magnet = null;
+        let eid = null;
+        let trackers = [];
+        let meta = null;
+
+        if (typeof target === 'string') {
+            if (target.startsWith('magnet:')) {
+                magnet = target;
+                eid = parseMagnet(target);
+                trackers = this._extractTrackersFromMagnet(target);
+            } else {
+                eid = target;
+            }
+        } else if (typeof target === 'object') {
+            magnet = target.magnet || null;
+            eid = target.eid || (magnet ? parseMagnet(magnet) : null);
+            if (Array.isArray(target.trackers)) {
+                trackers = trackers.concat(target.trackers);
+            }
+            if (magnet) {
+                trackers = trackers.concat(this._extractTrackersFromMagnet(magnet));
+            }
+            if (target.meta) meta = target.meta;
+        }
+
+        if (magnet && !eid) {
+            eid = parseMagnet(magnet);
+        }
+
+        if (!eid) {
+            throw new Error('Unable to determine eid for fetch target');
+        }
+
+        eid = eid.toLowerCase();
+        trackers = Array.from(new Set(trackers.filter(Boolean)));
+
+        return { eid, magnet, trackers, meta };
+    }
+
+    _extractTrackersFromMagnet(magnet) {
+        if (!magnet || typeof magnet !== 'string') return [];
+        try {
+            const url = new URL(magnet);
+            const params = url.searchParams;
+            return params.getAll('tr');
+        } catch {
+            const trackers = [];
+            const regex = /[&?]tr=([^&]+)/g;
+            let match;
+            while ((match = regex.exec(magnet)) !== null) {
+                try {
+                    trackers.push(decodeURIComponent(match[1]));
+                } catch {
+                    trackers.push(match[1]);
+                }
+            }
+            return trackers;
+        }
+    }
+
+    _handleDiscoveredPeers(eid, peers) {
+        console.log('[ZION] _handleDiscoveredPeers', { eid, peers, peersLength: peers?.length });
+        if (!eid || !Array.isArray(peers) || peers.length === 0) return;
+        const normalized = typeof eid === 'string' ? eid.toLowerCase() : eid;
+        const pkg = this.packages.get(normalized);
+        console.log('[ZION] _handleDiscoveredPeers pkg found:', !!pkg);
+        if (!pkg) return;
+        let known = this.packagePeers.get(normalized);
+        if (!known) {
+            known = new Set();
+            this.packagePeers.set(normalized, known);
+        }
+        for (const peerId of peers) {
+            // Skip self
+            if (!peerId || peerId === this.id) continue;
+            // Skip already known peers for this package
+            if (known.has(peerId)) continue;
+            // Skip peers that are already connected via DHT
+            const alreadyConnected = this.dht?.peerSXRPC?.has(peerId) || this.dht?.peerSessions?.has(peerId);
+            if (alreadyConnected) {
+                // Peer is already connected - just attach to package directly
+                known.add(peerId);
+                const protocols = this.dht.getPeerProtocols?.(peerId) || null;
+                if (protocols) {
+                    console.log('[ZION] Attaching already-connected peer to package:', peerId);
+                    pkg.attachPeer(peerId, protocols);
+                }
+                continue;
+            }
+            known.add(peerId);
+            console.log('[ZION] Connecting to peer:', peerId);
+            this._connectToPeer(pkg.eid, peerId).catch((err) => {
+                console.warn('[ZION] Failed to connect to peer', peerId, err?.message || err);
+                // Don't remove from known - avoid retry loops
+            });
+        }
+    }
+
+    _connectToPeer(eid, peerId) {
+        const key = `${eid}:${peerId}`;
+        if (this.pendingPeerConnections.has(key)) {
+            return this.pendingPeerConnections.get(key);
+        }
+        
+        // Check if peer is already connected via DHT - if so, just attach to package
+        const alreadyConnected = this.dht?.peerSXRPC?.has(peerId) || this.dht?.peerSessions?.has(peerId);
+        if (alreadyConnected) {
+            const protocols = this.dht.getPeerProtocols?.(peerId) || null;
+            const pkg = this.packages.get(eid);
+            if (pkg && protocols) {
+                console.log('[ZION] _connectToPeer: peer already connected, attaching to package', peerId);
+                pkg.attachPeer(peerId, protocols);
+            }
+            return Promise.resolve();
+        }
+        
+        const task = (async () => {
+            try {
+                await this.dht.find_peer(peerId);
+                const protocols = this.dht.getPeerProtocols?.(peerId) || null;
+                const pkg = this.packages.get(eid);
+                if (pkg && protocols) {
+                    pkg.attachPeer(peerId, protocols);
+                }
+            } catch (err) {
+                // Log but don't propagate - peer connection failures shouldn't stall downloads
+                console.warn('[ZION] _connectToPeer failed for', peerId, err?.message || err);
+            } finally {
+                this.pendingPeerConnections.delete(key);
+            }
+        })();
+        this.pendingPeerConnections.set(key, task);
+        return task;
+    }
+
+    _handlePwpHandshake(evt) {
+        if (!evt?.peerId) return;
+        const eid = evt.eid ? (typeof evt.eid === 'string' ? evt.eid.toLowerCase() : evt.eid) : null;
+        
+        // Try to find the package by eid
+        let pkg = eid ? this.packages.get(eid) : null;
+        
+        // If no eid in handshake, try to find which package this peer belongs to
+        if (!pkg) {
+            pkg = this.peerPackages.get(evt.peerId);
+        }
+        
+        if (pkg) {
+            const protocols = this.dht.getPeerProtocols?.(evt.peerId) || {};
+            pkg.attachPeer(evt.peerId, protocols);
+            // Track peer -> package mapping for future messages
+            this.peerPackages.set(evt.peerId, pkg);
+        }
+    }
+
+    _handlePwpMessage(evt) {
+        if (!evt?.peerId || !evt.message) return;
+        
+        // First check direct peer mapping
+        let pkg = this.peerPackages.get(evt.peerId);
+        
+        // If message contains fullInfoHash, try to find/attach to that package
+        if (!pkg && evt.message.fullInfoHash) {
+            const eid = toHex(evt.message.fullInfoHash).toLowerCase();
+            pkg = this.packages.get(eid);
+            if (pkg) {
+                const protocols = this.dht.getPeerProtocols?.(evt.peerId) || {};
+                pkg.attachPeer(evt.peerId, protocols);
+                this.peerPackages.set(evt.peerId, pkg);
+            }
+        }
+        
+        // If still no package, broadcast to all packages (they will filter by peer)
+        if (!pkg) {
+            for (const p of this.packages.values()) {
+                if (p.peers.has(evt.peerId)) {
+                    pkg = p;
+                    this.peerPackages.set(evt.peerId, pkg);
+                    break;
+                }
+            }
+        }
+        
+        if (pkg) {
+            pkg.handlePeerWireMessage(evt.peerId, evt.message);
+        }
+    }
+
+    _handlePeerWireClosed(peerId) {
+        if (!peerId) return;
+        const pkg = this.peerPackages.get(peerId);
+        if (pkg) {
+            pkg.detachPeer(peerId);
+        }
+        this.peerPackages.delete(peerId);
+        for (const set of this.packagePeers.values()) {
+            set.delete(peerId);
+        }
+    }
+
+    peer(peerId) {
+        this.dht.find_peer(peerId);
+    }
+
+    /**
+     * Create a browser server for streaming files via ServiceWorker
+     * @param {Object} opts - Options for the server
+     * @param {string} opts.pathname - Base pathname for URLs (default: '/zion')
+     * @param {string} opts.controller - Path to ServiceWorker script
+     * @returns {Object} Server object with attachPackage/detachPackage methods
+     */
+    async createServer(opts = {}) {
+        if (this._server) return this._server;
+
+        const pathname = opts.pathname || '/zion';
+        
+        // Register ServiceWorker if controller path provided
+        if (opts.controller) {
+            try {
+                await registerSW(opts.controller);
+            } catch (err) {
+                console.warn('[ZION] Failed to register ServiceWorker', err);
+            }
+        }
+
+        // Create browser server
+        this._server = createBrowserServer({ pathname });
+        this._server.pathname = pathname;
+
+        // Auto-attach existing packages
+        for (const pkg of this.packages.values()) {
+            this._server.attachPackage(pkg);
+        }
+
+        return this._server;
+    }
+
+    /**
+     * Get streaming URL for a file in a package
+     * @param {Package|string} pkg - Package instance or eid
+     * @param {string} filePath - Path to file within package
+     * @returns {string} URL for streaming the file
+     */
+    getStreamURL(pkg, filePath) {
+        if (!this._server) {
+            throw new Error('Server not created. Call createServer() first.');
+        }
+        const eid = typeof pkg === 'string' ? pkg : pkg.eid;
+        return `${this._server.pathname}/${eid}/${encodeURIComponent(filePath)}`;
+    }
+
+    /**
+     * Derive a shared AES key from this node's private key and a peer's public key.
+     * @param {Uint8Array|string} peerPublicKey - Peer secp256k1 public key (compressed or uncompressed)
+     * @returns {{sharedSecret: Uint8Array, key: Uint8Array}}
+     */
+    deriveSharedKey(peerPublicKey) {
+        return deriveSharedKey(this.privateKey, peerPublicKey);
+    }
+
+    /**
+     * Encrypt a message for a peer using the ECDH shared secret hashed with SHA-256.
+     * @param {Uint8Array|string} peerPublicKey
+     * @param {Uint8Array|string} message
+     * @param {Object} [opts]
+     * @param {Uint8Array} [opts.nonce]
+     * @param {Uint8Array|string} [opts.additionalData]
+     * @param {Uint8Array|string} [opts.sharedKey] - Provide precomputed 32-byte key (skips derivation)
+     * @returns {{ciphertext: Uint8Array, nonce: Uint8Array, key: Uint8Array}}
+     */
+    encryptWithPeer(peerPublicKey, message, opts = {}) {
+        return encryptWithSharedKey({
+            message,
+            peerPublicKey,
+            privateKey: opts.privateKey || this.privateKey,
+            nonce: opts.nonce,
+            additionalData: opts.additionalData,
+            sharedKey: opts.sharedKey
+        });
+    }
+
+    /**
+     * Decrypt a peer message using the hashed shared secret AES key.
+     * @param {Uint8Array|string} peerPublicKey
+     * @param {Uint8Array} ciphertext
+     * @param {Object} opts
+     * @param {Uint8Array} opts.nonce
+     * @param {Uint8Array|string} [opts.additionalData]
+     * @param {Uint8Array|string} [opts.sharedKey]
+     * @returns {{plaintext: Uint8Array, key: Uint8Array}}
+     */
+    decryptFromPeer(peerPublicKey, ciphertext, opts = {}) {
+        return decryptWithSharedKey({
+            ciphertext,
+            peerPublicKey,
+            privateKey: opts.privateKey || this.privateKey,
+            nonce: opts.nonce,
+            additionalData: opts.additionalData,
+            sharedKey: opts.sharedKey
+        });
+    }
+
+    _generatePrivateKey() {
+        this.privateKey = crypto.getRandomValues(new Uint8Array(32));
+        this.mnemonic = toMnemonic(this.privateKey);
+        return this.privateKey;
+    }
+
+    _derivePublicKey(privateKey) {
+        // ensure compressed (33 bytes) public key for consistent transport/verification
+        // noble-secp256k1: getPublicKey(privateKey, isCompressed = true)
+        try {
+            this.publicKey = secp.getPublicKey(privateKey, true);
+        } catch (e) {
+            // fallback if library signature differs
+            this.publicKey = secp.getPublicKey(privateKey);
+        }
+        return this.publicKey;
+    }
+
+    _derivepeerId(publicKey) {
+        this.idBuffer = publicKey.slice(0, 33);
+        this.id = toHex(this.idBuffer);
+        return this.id;
+    }
+
+}
+
+// Re-export utilities for convenience
+export { createBrowserServer, registerSW } from './lib/browserServer.js';
+export { createPackage, parseMagnet, createRoom } from './lib/magnet.js';
+export { Package } from './lib/package.js';
+export { File } from './lib/file.js';
+export { encryptWithSharedKey, decryptWithSharedKey, deriveSharedKey } from './lib/encryption.js';

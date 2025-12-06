@@ -2,7 +2,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { createServer } from 'http';
 import { fromMnemonic, toMnemonic, isMnemonic, toHex } from './lib/utils.js';
 import { SXRPC } from './lib/sxrpc.js';
-import { ZION } from './zion.js';  // Import ZION class to make gateway a peer
+import { ZION } from './index.js';  // Import ZION class to make gateway a peer
 
 // Instead of manual private key handling, use ZION's constructor
 const gatewayOpts = {
