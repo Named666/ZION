@@ -11,6 +11,24 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { DHT } from './lib/dht.js';
 import { createBrowserServer, registerSW } from './lib/browserServer.js';
 
+let DEFAULT_SERVICE_WORKER_URL = null;
+function resolveDefaultServiceWorkerURL() {
+    if (DEFAULT_SERVICE_WORKER_URL !== null) return DEFAULT_SERVICE_WORKER_URL;
+    try {
+        DEFAULT_SERVICE_WORKER_URL = new URL('./sw-zion.js', import.meta.url).href;
+    } catch (err) {
+        DEFAULT_SERVICE_WORKER_URL = null;
+        if (typeof console !== 'undefined' && console.warn) {
+            console.warn('[ZION] Unable to resolve default ServiceWorker URL from package', err);
+        }
+    }
+    return DEFAULT_SERVICE_WORKER_URL;
+}
+
+export function getDefaultServiceWorkerURL() {
+    return resolveDefaultServiceWorkerURL();
+}
+
 if (!secp.utils || !secp.utils.sha256) {
     // direct sha256 function used by noble
     secp.utils.sha256 = sha256;
@@ -85,6 +103,13 @@ export class ZION extends EventEmitter {
         this.peerPackages = new Map();
         this.packagePeers = new Map();
         this.pendingPeerConnections = new Map();
+
+        // Browser streaming / ServiceWorker state
+        this.serviceWorker = null;
+        this.serviceWorkerRegistration = null;
+        this._serviceWorkerReadyPromise = null;
+        this.serviceWorkerScriptURL = null;
+        this._controllerReadyPromise = null;
 
         this._bindDhtEventHandlers();
 
@@ -461,27 +486,238 @@ export class ZION extends EventEmitter {
     async createServer(opts = {}) {
         if (this._server) return this._server;
 
+        if (typeof window === 'undefined' || typeof navigator === 'undefined' || !navigator.serviceWorker) {
+            throw new Error('createServer() requires a browser with ServiceWorker support.');
+        }
+
         const pathname = opts.pathname || '/zion';
-        
-        // Register ServiceWorker if controller path provided
-        if (opts.controller) {
+        const hasController = Boolean(navigator.serviceWorker.controller);
+        const controllerURL = opts.controller || resolveDefaultServiceWorkerURL();
+
+        if (!hasController && !controllerURL) {
+            throw new Error('No ServiceWorker controller found. Pass opts.controller or rely on the packaged sw-zion.js before streaming.');
+        }
+
+        let registration = null;
+        if (!hasController && controllerURL) {
             try {
-                await registerSW(opts.controller);
+                registration = await registerSW(controllerURL);
+                this.serviceWorkerScriptURL = controllerURL;
             } catch (err) {
                 console.warn('[ZION] Failed to register ServiceWorker', err);
+                throw err;
+            }
+        } else if (opts.controller && controllerURL) {
+            try {
+                registration = await registerSW(controllerURL);
+                this.serviceWorkerScriptURL = controllerURL;
+            } catch (err) {
+                console.warn('[ZION] Failed to register provided ServiceWorker', err);
+                throw err;
             }
         }
 
-        // Create browser server
+        try {
+            await this._ensureServiceWorkerReady(registration);
+        } catch (err) {
+            console.warn('[ZION] ServiceWorker ready check failed', err);
+            throw err;
+        }
+
+        // Try to wait for controller, but don't fail completely on first load
+        try {
+            await this._awaitController();
+        } catch (err) {
+            console.warn('[ZION] ServiceWorker controller not available yet:', err.message);
+            // On first load, the SW might not control the page yet
+            // If we have an active SW but no controller, auto-reload to fix it
+            if (!navigator.serviceWorker.controller && this.serviceWorkerRegistration?.active) {
+                console.log('[ZION] Attempting to claim clients from active ServiceWorker...');
+                // The SW should have already called clients.claim() in its activate event
+                // Send explicit claim request and wait briefly
+                try {
+                    this.serviceWorkerRegistration.active.postMessage({ type: 'ZION_CLAIM_CLIENTS' });
+                } catch (e) { /* ignore */ }
+                
+                await new Promise(resolve => setTimeout(resolve, 500));
+                
+                if (navigator.serviceWorker.controller) {
+                    this.serviceWorker = navigator.serviceWorker.controller;
+                    console.log('[ZION] ServiceWorker controller now available');
+                } else {
+                    // Last resort: auto-reload the page
+                    // This ensures the app always works, even on first visit
+                    console.log('[ZION] ServiceWorker registered but not controlling. Auto-reloading page...');
+                    if (typeof window !== 'undefined' && window.location) {
+                        // Use replace() to avoid adding to browser history
+                        window.location.reload();
+                        // Return a never-resolving promise so code doesn't continue while reloading
+                        return new Promise(() => {});
+                    }
+                }
+            }
+        }
+
+        const activeWorker = navigator.serviceWorker.controller || this.serviceWorker;
+        this.serviceWorker = activeWorker;
+
         this._server = createBrowserServer({ pathname });
         this._server.pathname = pathname;
+        this._server.serviceWorker = this.serviceWorker;
+        this._server.registration = this.serviceWorkerRegistration;
+        this._server.ready = this._serviceWorkerReadyPromise;
+        this._server.swScriptURL = this.serviceWorkerScriptURL;
+        this._server.hasController = Boolean(navigator.serviceWorker.controller);
 
-        // Auto-attach existing packages
         for (const pkg of this.packages.values()) {
-            this._server.attachPackage(pkg);
+            try {
+                this._server.attachPackage(pkg);
+            } catch (err) {
+                console.warn('[ZION] Failed to attach package to server', err);
+            }
         }
 
         return this._server;
+    }
+
+    async _ensureServiceWorkerReady(registration) {
+        if (typeof navigator === 'undefined' || !navigator.serviceWorker) {
+            throw new Error('ServiceWorker unsupported in this environment.');
+        }
+
+        if (registration) {
+            try {
+                await this._awaitWorkerActivation(registration);
+            } catch (err) {
+                console.warn('[ZION] ServiceWorker activation wait failed', err);
+                throw err;
+            }
+        }
+
+        if (!this._serviceWorkerReadyPromise) {
+            this._serviceWorkerReadyPromise = navigator.serviceWorker.ready.then((reg) => {
+                this.serviceWorkerRegistration = reg;
+                this.serviceWorker = reg?.active || reg?.waiting || reg?.installing || null;
+                return this.serviceWorker;
+            }).catch((err) => {
+                this._serviceWorkerReadyPromise = null;
+                throw err;
+            });
+        }
+
+        return this._serviceWorkerReadyPromise;
+    }
+
+    async _awaitWorkerActivation(registration) {
+        if (!registration) return null;
+        const worker = registration.active || registration.waiting || registration.installing;
+        if (!worker) return null;
+        if (worker.state === 'activated') {
+            // Give a moment for clients.claim() to complete
+            await new Promise(resolve => setTimeout(resolve, 100));
+            return worker;
+        }
+        return new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                worker.removeEventListener('statechange', onStateChange);
+                reject(new Error('ServiceWorker activation timeout'));
+            }, 10000);
+            
+            const onStateChange = () => {
+                if (worker.state === 'activated') {
+                    clearTimeout(timeout);
+                    worker.removeEventListener('statechange', onStateChange);
+                    // Give a moment for clients.claim() to complete
+                    setTimeout(() => resolve(worker), 100);
+                } else if (worker.state === 'redundant') {
+                    clearTimeout(timeout);
+                    worker.removeEventListener('statechange', onStateChange);
+                    reject(new Error('ServiceWorker became redundant before activation'));
+                }
+            };
+            worker.addEventListener('statechange', onStateChange);
+        });
+    }
+
+    async _awaitController(timeoutMs = 15000) {
+        if (typeof navigator === 'undefined' || !navigator.serviceWorker) return null;
+        if (navigator.serviceWorker.controller) {
+            this.serviceWorker = navigator.serviceWorker.controller;
+            return this.serviceWorker;
+        }
+
+        if (this._controllerReadyPromise) return this._controllerReadyPromise;
+
+        this._controllerReadyPromise = new Promise((resolve, reject) => {
+            let resolved = false;
+            
+            const cleanup = () => {
+                if (resolved) return;
+                resolved = true;
+                navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+                navigator.serviceWorker.removeEventListener('message', onMessage);
+                clearTimeout(timer);
+                clearInterval(pollInterval);
+                this._controllerReadyPromise = null;
+            };
+            
+            const onChange = () => {
+                if (navigator.serviceWorker.controller) {
+                    this.serviceWorker = navigator.serviceWorker.controller;
+                    cleanup();
+                    resolve(this.serviceWorker);
+                }
+            };
+            
+            // Listen for claim complete message from SW
+            const onMessage = (event) => {
+                if (event.data && event.data.type === 'ZION_CLAIM_COMPLETE') {
+                    console.log('[ZION] Received claim complete from ServiceWorker');
+                    // Give a brief moment for the controller to update
+                    setTimeout(() => {
+                        if (navigator.serviceWorker.controller) {
+                            this.serviceWorker = navigator.serviceWorker.controller;
+                            cleanup();
+                            resolve(this.serviceWorker);
+                        }
+                    }, 50);
+                }
+            };
+            navigator.serviceWorker.addEventListener('message', onMessage);
+            
+            // Poll for controller in case the event was missed
+            const pollInterval = setInterval(() => {
+                if (navigator.serviceWorker.controller) {
+                    this.serviceWorker = navigator.serviceWorker.controller;
+                    cleanup();
+                    resolve(this.serviceWorker);
+                }
+            }, 100);
+            
+            const timer = setTimeout(() => {
+                cleanup();
+                // On first load, the ServiceWorker may have activated but not claimed yet
+                // Suggest reloading - clients.claim() should work on subsequent loads
+                reject(new Error('Timed out waiting for ServiceWorker controller. This usually happens on first load - please reload the page.'));
+            }, timeoutMs);
+            
+            navigator.serviceWorker.addEventListener('controllerchange', onChange);
+            
+            // Also check immediately in case it's already there
+            if (navigator.serviceWorker.controller) {
+                this.serviceWorker = navigator.serviceWorker.controller;
+                cleanup();
+                resolve(this.serviceWorker);
+            }
+            
+            // If we have an active SW but no controller, explicitly request claim
+            if (this.serviceWorkerRegistration?.active && !navigator.serviceWorker.controller) {
+                console.log('[ZION] Requesting explicit claim from ServiceWorker...');
+                this.serviceWorkerRegistration.active.postMessage({ type: 'ZION_CLAIM_CLIENTS' });
+            }
+        });
+
+        return this._controllerReadyPromise;
     }
 
     /**
@@ -580,4 +816,5 @@ export { createBrowserServer, registerSW } from './lib/browserServer.js';
 export { createPackage, parseMagnet, createRoom } from './lib/magnet.js';
 export { Package } from './lib/package.js';
 export { File } from './lib/file.js';
+export { MediaStream, renderMedia, supportsMediaSource } from './lib/mediaStream.js';
 export { encryptWithSharedKey, decryptWithSharedKey, deriveSharedKey } from './lib/encryption.js';
