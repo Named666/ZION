@@ -172,6 +172,36 @@ export class ZION extends EventEmitter {
         this.dht.on('pwp-handshake', (evt) => this._handlePwpHandshake(evt));
         this.dht.on('pwp-message', (evt) => this._handlePwpMessage(evt));
         this.dht.on('peer-wire-closed', ({ peerId }) => this._handlePeerWireClosed(peerId));
+        
+        // When a new peer connects, re-query for any pending packages that have no peers yet
+        // AND attach the peer to any packages that were waiting for it
+        this.dht.on('peer-verified', (peerId) => {
+            const protocols = this.dht.getPeerProtocols?.(peerId) || null;
+            
+            // Check if this peer is in any package's known peers set and attach them
+            for (const [eid, knownPeers] of this.packagePeers.entries()) {
+                if (knownPeers.has(peerId)) {
+                    const pkg = this.packages.get(eid);
+                    if (pkg && protocols) {
+                        console.log('[ZION] Peer verified, attaching to waiting package:', peerId, eid);
+                        pkg.attachPeer(peerId, protocols);
+                    }
+                }
+            }
+            
+            // Re-query for packages with no attached peers
+            for (const [eid, pkg] of this.packages.entries()) {
+                // Only re-query if package has no peers attached yet
+                if (pkg.peers && pkg.peers.size === 0 && pkg.mode === 'downloading') {
+                    console.log('[ZION] New peer connected, re-querying for package:', eid);
+                    this.dht.requestPeers(eid).then(peers => {
+                        this._handleDiscoveredPeers(eid, peers);
+                    }).catch(err => {
+                        console.warn('[ZION] Re-query failed for', eid, err?.message);
+                    });
+                }
+            }
+        });
     }
 
     _registerPackage(pkg) {
@@ -297,11 +327,12 @@ export class ZION extends EventEmitter {
             if (!peerId || peerId === this.id) continue;
             // Skip already known peers for this package
             if (known.has(peerId)) continue;
-            // Skip peers that are already connected via DHT
+            known.add(peerId);
+            
+            // Check if peer is already connected via DHT
             const alreadyConnected = this.dht?.peerSXRPC?.has(peerId) || this.dht?.peerSessions?.has(peerId);
             if (alreadyConnected) {
                 // Peer is already connected - just attach to package directly
-                known.add(peerId);
                 const protocols = this.dht.getPeerProtocols?.(peerId) || null;
                 if (protocols) {
                     console.log('[ZION] Attaching already-connected peer to package:', peerId);
@@ -309,50 +340,46 @@ export class ZION extends EventEmitter {
                 }
                 continue;
             }
-            known.add(peerId);
-            console.log('[ZION] Connecting to peer:', peerId);
-            this._connectToPeer(pkg.eid, peerId).catch((err) => {
-                console.warn('[ZION] Failed to connect to peer', peerId, err?.message || err);
-                // Don't remove from known - avoid retry loops
-            });
+            
+            // Peer not yet connected - initiate connection in background (non-blocking)
+            // Don't await - let it connect asynchronously
+            console.log('[ZION] Background connecting to peer:', peerId);
+            this._connectToPeerBackground(pkg.eid, peerId);
         }
     }
 
-    _connectToPeer(eid, peerId) {
+    /**
+     * Initiate peer connection in background without blocking
+     * When peer connects, it will be attached via peer-verified event handler
+     */
+    _connectToPeerBackground(eid, peerId) {
         const key = `${eid}:${peerId}`;
         if (this.pendingPeerConnections.has(key)) {
-            return this.pendingPeerConnections.get(key);
+            return; // Already connecting
         }
         
-        // Check if peer is already connected via DHT - if so, just attach to package
-        const alreadyConnected = this.dht?.peerSXRPC?.has(peerId) || this.dht?.peerSessions?.has(peerId);
-        if (alreadyConnected) {
+        // Mark as pending to avoid duplicate connection attempts
+        const task = this.dht.find_peer(peerId).then(() => {
             const protocols = this.dht.getPeerProtocols?.(peerId) || null;
             const pkg = this.packages.get(eid);
             if (pkg && protocols) {
-                console.log('[ZION] _connectToPeer: peer already connected, attaching to package', peerId);
+                console.log('[ZION] Background peer connected, attaching:', peerId);
                 pkg.attachPeer(peerId, protocols);
             }
-            return Promise.resolve();
-        }
+        }).catch((err) => {
+            // Timeout or connection failure - peer may connect later via WebRTC offer
+            console.log('[ZION] Background peer connection pending:', peerId, err?.message || err);
+        }).finally(() => {
+            this.pendingPeerConnections.delete(key);
+        });
         
-        const task = (async () => {
-            try {
-                await this.dht.find_peer(peerId);
-                const protocols = this.dht.getPeerProtocols?.(peerId) || null;
-                const pkg = this.packages.get(eid);
-                if (pkg && protocols) {
-                    pkg.attachPeer(peerId, protocols);
-                }
-            } catch (err) {
-                // Log but don't propagate - peer connection failures shouldn't stall downloads
-                console.warn('[ZION] _connectToPeer failed for', peerId, err?.message || err);
-            } finally {
-                this.pendingPeerConnections.delete(key);
-            }
-        })();
         this.pendingPeerConnections.set(key, task);
-        return task;
+    }
+
+    _connectToPeer(eid, peerId) {
+        // Legacy method - now just calls background version
+        this._connectToPeerBackground(eid, peerId);
+        return Promise.resolve();
     }
 
     _handlePwpHandshake(evt) {
