@@ -1,5 +1,5 @@
 // ZION — Zero-trust Identity On Nostr
-import { verifyEvent, matchFilters } from 'nostr-tools';
+import { verifyEvent, matchFilters } from './nostr-core.mjs';
 
 export async function connect(url, { signer = globalThis.nostr, timeout = 10000 } = {}) {
   const socket = new WebSocket(url);
