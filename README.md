@@ -1,34 +1,29 @@
-# ZION — Zero-trust Identity On Nostr
+# ZION
 
-ZION is a frontend Nostr library. The `nostr` branch introduces a browser ES module for reading verified events and publishing through a signer. Its package-sharing design places Nostr identities and SHA-256 package IDs on the same 256-bit Chord ring.
-
-## Independent client roadmap
-
-ZION aims to replace nostr-tools in frontend applications. The production library will own its Nostr APIs and use lower-level cryptographic primitives. The [coverage roadmap](docs/nostr-rpc.html#client-roadmap) defines the pinned compatibility baseline, proposed release gates and optional P2P capabilities.
-
-## Run the existing prototype
-
-The prototype still imports event verification and filter matching from nostr-tools. To run this revision, install `nostr-tools@2` in the consuming app and import the module from this checkout with your bundler. Pass the URL of a relay your app uses.
+The application imports torrent operations from `index.js` and Nostr utilities from `tools.js`. The Vite alias `ZION/tools` resolves to the same utility entry point.
 
 ```js
-import { connect } from './client.mjs';
+import { NostrDHT } from './index.js';
 
-const client = await connect(relayURL);
-const unsubscribe = client.subscribe([{ kinds: [1], limit: 20 }], {
-  onEvent: event => console.log(event.content),
-  onClose: reason => console.log(reason)
+const npub = await window.nostr.getPublicKey();
+const dht = new NostrDHT(npub, {
+  signer: window.nostr,
+  relays: ['wss://your-relay.example']
 });
-
-// Publishing uses the browser's Nostr signer or a signer passed to connect().
-await client.publish({
-  kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [], content: 'Hello from ZION'
-});
-
-// When the view closes
-unsubscribe();
-client.close();
+const torrent = await dht.seed([file]);
+await dht.remove(torrent.info_hash);
+dht.destroy();
 ```
 
-## Package sharing
+Torrent manifests use SHA-256 piece digests and a 32-byte info_hash. Magnets currently use urn:btih with 64 hex digits. Wire uses WIRE Protocol with 32-byte content and peer slots. Announcements use kind 30600 with d and x tags. Signaling uses kind 21600 with signed op tags. Kind 5 requests announcement retraction.
 
-The [draft protocol](docs/nostr-rpc.html) defines package identity, signed metadata and provider announcements, relay filters, WebRTC signaling and interoperability gates. The new client entry point runs independently of the older package engine in `index.js`. The engine migration and end-to-end discovery tests are pending.
+## Source ownership
+
+- index.js, dht.js, torrent.js, file.js, magnet.js, wire.js, webrtc.js, routing.js and mediastream.js implement the active torrent path.
+- tools.js and nostr-core.mjs implement relay, pool, encoding, event verification and signing utilities.
+- client.mjs is an additional single-relay client with its own connect/subscribe/publish API.
+- browserServer.js and sw-zion.js serve torrent file streams under /info_hash. encryption.js provides optional piece encryption helpers.
+
+The older docs describe design proposals and historical implementations. The agreed merge target is in ../../../../specs/nostr-torrent-zion-merge-review.html.
+
+Run npm test and npm run build from frontend/keksas. Automated checks cover the active utility and format paths. Live browser transfer, simultaneous torrents and service-worker playback still require verification.

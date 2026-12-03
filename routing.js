@@ -1,19 +1,16 @@
 // routingTable.js
 import { toBuffer } from './utils.js';
-import { Point } from '@noble/secp256k1';
-
-// Get secp256k1 curve order (n) - the number of valid points on the curve
-const CURVE = Point.CURVE();
+import { CURVE } from '@noble/secp256k1';
 
 export class RoutingTable {
     constructor() {
         this.groups = {
-            group1: new Map(), // <33ms (fast/local)
-            group2: new Map(), // ≥33ms and <72ms (medium)
+            group1: new Map(), // <36ms (fast/local)
+            group2: new Map(), // ≥36ms and <72ms (medium)
             group3: new Map()  // ≥72ms or unknown (slow/remote)
         };
         // Curve order for chord distance calculations
-        this.curveOrder = CURVE.n;
+        this.curveOrder = CURVE ? CURVE.n : 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
     }
 
     /**
@@ -60,10 +57,10 @@ export class RoutingTable {
             allPeers = allPeers.concat([...group.values()]);
         }
         if (allPeers.length === 0) return null;
-        // Sort by nodeId (ring order, as unsigned bigints)
+        // Sort by npub (ring order, as unsigned bigints)
         allPeers.sort((a, b) => {
-            const bufA = (a.nodeId instanceof Uint8Array) ? a.nodeId : (typeof a.nodeId === 'string' ? toBuffer(a.nodeId) : new Uint8Array(a.nodeId));
-            const bufB = (b.nodeId instanceof Uint8Array) ? b.nodeId : (typeof b.nodeId === 'string' ? toBuffer(b.nodeId) : new Uint8Array(b.nodeId));
+            const bufA = (a.npub instanceof Uint8Array) ? a.npub : (typeof a.npub === 'string' ? toBuffer(a.npub) : new Uint8Array(a.npub));
+            const bufB = (b.npub instanceof Uint8Array) ? b.npub : (typeof b.npub === 'string' ? toBuffer(b.npub) : new Uint8Array(b.npub));
             for (let i = 0; i < Math.max(bufA.length, bufB.length); i++) {
                 const byteA = bufA[i] || 0;
                 const byteB = bufB[i] || 0;
@@ -73,7 +70,7 @@ export class RoutingTable {
         });
         // Find the true ring successor: first node >= targetId, or wrap to smallest
         let successorIdx = allPeers.findIndex(peer => {
-            const bufPeer = (peer.nodeId instanceof Uint8Array) ? peer.nodeId : (typeof peer.nodeId === 'string' ? toBuffer(peer.nodeId) : new Uint8Array(peer.nodeId));
+            const bufPeer = (peer.npub instanceof Uint8Array) ? peer.npub : (typeof peer.npub === 'string' ? toBuffer(peer.npub) : new Uint8Array(peer.npub));
             const bufTarget = (targetId instanceof Uint8Array) ? targetId : (typeof targetId === 'string' ? toBuffer(targetId) : new Uint8Array(targetId));
             for (let i = 0; i < Math.max(bufPeer.length, bufTarget.length); i++) {
                 const bytePeer = bufPeer[i] || 0;
@@ -90,15 +87,15 @@ export class RoutingTable {
         for (let i = -expansion; i <= expansion; i++) {
             const idx = (successorIdx + i + allPeers.length) % allPeers.length;
             const candidate = allPeers[idx];
-            if (candidate && !seen.has(candidate.nodeId)) {
+            if (candidate && !seen.has(candidate.npub)) {
                 candidates.push(candidate);
-                seen.add(candidate.nodeId);
+                seen.add(candidate.npub);
             }
         }
         // Prefer lower-latency candidates if chord distance is equal or close
         candidates.sort((a, b) => {
-            const distA = this.chordDistance(a.nodeId, targetId);
-            const distB = this.chordDistance(b.nodeId, targetId);
+            const distA = this.chordDistance(a.npub, targetId);
+            const distB = this.chordDistance(b.npub, targetId);
             if (distA !== distB) return distA - distB;
             return (a.latency || Infinity) - (b.latency || Infinity);
         });
@@ -106,26 +103,26 @@ export class RoutingTable {
     }
 
     addPeer(peerInfo) {
-        const { nodeId, latency } = peerInfo;
-        this.removePeer(nodeId);
-        if (latency !== undefined && latency < 33) {
-            this.groups.group1.set(nodeId, peerInfo);
+        const { npub, latency } = peerInfo;
+        this.removePeer(npub);
+        if (latency !== undefined && latency < 36) {
+            this.groups.group1.set(npub, peerInfo);
         } else if (latency !== undefined && latency < 72) {
-            this.groups.group2.set(nodeId, peerInfo);
+            this.groups.group2.set(npub, peerInfo);
         } else {
-            this.groups.group3.set(nodeId, peerInfo);
+            this.groups.group3.set(npub, peerInfo);
         }
     }
 
-    removePeer(nodeId) {
-        this.groups.group1.delete(nodeId);
-        this.groups.group2.delete(nodeId);
-        this.groups.group3.delete(nodeId);
+    removePeer(npub) {
+        this.groups.group1.delete(npub);
+        this.groups.group2.delete(npub);
+        this.groups.group3.delete(npub);
     }
 
     updateClusters() {
         for (const group of ["group1", "group2", "group3"]) {
-            for (const [nodeId, peerInfo] of this.groups[group]) {
+            for (const [npub, peerInfo] of this.groups[group]) {
                 this.addPeer(peerInfo);
             }
         }
@@ -146,7 +143,7 @@ export class RoutingTable {
             let closest = null;
             let closestDist = null;
             for (const peer of peers) {
-                const dist = this.chordDistance(peer.nodeId, targetId);
+                const dist = this.chordDistance(peer.npub, targetId);
                 if (closest === null || dist < closestDist) {
                     closest = peer;
                     closestDist = dist;
@@ -166,7 +163,7 @@ export class RoutingTable {
             let closest = null;
             let closestDist = null;
             for (const peer of peers) {
-                const dist = this.chordDistance(peer.nodeId, targetId);
+                const dist = this.chordDistance(peer.npub, targetId);
                 if (closest === null || dist < closestDist) {
                     closest = peer;
                     closestDist = dist;
@@ -185,10 +182,10 @@ export class RoutingTable {
             allPeers = allPeers.concat([...group.values()]);
         }
         if (allPeers.length === 0) return [];
-        // Sort by nodeId (ring order)
+        // Sort by npub (ring order)
         allPeers.sort((a, b) => {
-            const bufA = (a.nodeId instanceof Uint8Array) ? a.nodeId : (typeof a.nodeId === 'string' ? toBuffer(a.nodeId) : new Uint8Array(a.nodeId));
-            const bufB = (b.nodeId instanceof Uint8Array) ? b.nodeId : (typeof b.nodeId === 'string' ? toBuffer(b.nodeId) : new Uint8Array(b.nodeId));
+            const bufA = (a.npub instanceof Uint8Array) ? a.npub : (typeof a.npub === 'string' ? toBuffer(a.npub) : new Uint8Array(a.npub));
+            const bufB = (b.npub instanceof Uint8Array) ? b.npub : (typeof b.npub === 'string' ? toBuffer(b.npub) : new Uint8Array(b.npub));
             for (let i = 0; i < Math.max(bufA.length, bufB.length); i++) {
                 const byteA = bufA[i] || 0;
                 const byteB = bufB[i] || 0;
@@ -198,7 +195,7 @@ export class RoutingTable {
         });
         // Find the true ring successor
         let successorIdx = allPeers.findIndex(peer => {
-            const bufPeer = (peer.nodeId instanceof Uint8Array) ? peer.nodeId : (typeof peer.nodeId === 'string' ? toBuffer(peer.nodeId) : new Uint8Array(peer.nodeId));
+            const bufPeer = (peer.npub instanceof Uint8Array) ? peer.npub : (typeof peer.npub === 'string' ? toBuffer(peer.npub) : new Uint8Array(peer.npub));
             const bufTarget = (targetId instanceof Uint8Array) ? targetId : (typeof targetId === 'string' ? toBuffer(targetId) : new Uint8Array(targetId));
             for (let i = 0; i < Math.max(bufPeer.length, bufTarget.length); i++) {
                 const bytePeer = bufPeer[i] || 0;
@@ -215,9 +212,9 @@ export class RoutingTable {
         for (let i = 0; i < Math.min(p, allPeers.length); i++) {
             const idx = (successorIdx - i + allPeers.length) % allPeers.length;
             const candidate = allPeers[idx];
-            if (candidate && !seen.has(candidate.nodeId)) {
+            if (candidate && !seen.has(candidate.npub)) {
                 hops.push(candidate);
-                seen.add(candidate.nodeId);
+                seen.add(candidate.npub);
             }
         }
         return hops;
@@ -226,10 +223,10 @@ export class RoutingTable {
     evictStaleEntries(maxAgeMs = 60000) {
         const now = Date.now();
         for (const group of ["group1", "group2", "group3"]) {
-            for (const [nodeId, peerInfo] of this.groups[group]) {
+            for (const [npub, peerInfo] of this.groups[group]) {
                 // Remove if lastSeen is missing or too old
                 if (!peerInfo.lastSeen || now - peerInfo.lastSeen > maxAgeMs) {
-                    this.groups[group].delete(nodeId);
+                    this.groups[group].delete(npub);
                 }
             }
         }

@@ -87,8 +87,8 @@ function normalizePublicKey(publicKey) {
 	} else {
 		bytes = cloneBytes(publicKey);
 	}
-	if (bytes.length !== 33 && bytes.length !== 65) {
-		throw new Error('peerPublicKey must be a compressed (33-byte) or uncompressed (65-byte) secp256k1 key');
+	if (bytes.length !== 32) {
+		throw new Error('peerPublicKey must be a valid Nostr npub')
 	}
 	// Validate that the key is on the curve
 	pointFromBytes(bytes);

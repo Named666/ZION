@@ -1,6 +1,6 @@
 // utils.js
 import * as bip39 from '@scure/bip39';
-import { wordlist } from '@scure/bip39/wordlists/english';
+import { wordlist } from '@scure/bip39/wordlists/english.js';
 
 export function toBase64Url(str) {
     return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -167,39 +167,6 @@ function concatUint8Arrays(arrays) {
   }
   return result;
 }
-
-// Minimal custom EventEmitter
-export class EventEmitter {
-    constructor() {
-        this._events = {};
-    }
-    on(event, listener) {
-        if (!this._events[event]) this._events[event] = [];
-        this._events[event].push(listener);
-        return this;
-    }
-    off(event, listener) {
-        if (!this._events[event]) return this;
-        this._events[event] = this._events[event].filter(l => l !== listener);
-        return this;
-    }
-    emit(event, ...args) {
-        if (!this._events[event]) return false;
-        for (const listener of this._events[event]) {
-            try { listener(...args); } catch (e) { setTimeout(() => { throw e; }); }
-        }
-        return true;
-    }
-    once(event, listener) {
-        const wrapper = (...args) => {
-            this.off(event, wrapper);
-            listener(...args);
-        };
-        this.on(event, wrapper);
-        return this;
-    }
-}
-
 // Display DHT node info
 export function toHex(arr) {
     if (!arr) return '';
@@ -255,7 +222,7 @@ export function isMnemonic(candidate_string) {
 }
 
 export function devlog(...args) {
-  if (typeof window !== 'undefined' && window.devlogEnabled) {
+  if (typeof window !== 'undefined' && (window.devlogEnabled || window.devlogEnabled !== false)) {
       console.log(...args);
   }
 }

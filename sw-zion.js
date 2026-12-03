@@ -1,5 +1,5 @@
 /* Service Worker for ZION BrowserServer
-   - Intercepts requests to /eid/* and forwards them to the client page via MessageChannel
+   - Intercepts requests to /info_hash/* and forwards them to the client page via MessageChannel
    - Expects the page to reply with an initial message containing { status, headers }
      and then subsequent messages containing ArrayBuffer chunks. A final null closes the stream.
 */
@@ -37,15 +37,15 @@ self.addEventListener('message', event => {
   }
 })
 
-function isEidPath(pathname) {
-  return pathname.startsWith('/eid/') || pathname === '/eid'
+function isInfoHashPath(pathname) {
+  return pathname.startsWith('/info_hash/') || pathname === '/info_hash'
 }
 
 self.addEventListener('fetch', event => {
   try {
     const url = new URL(event.request.url)
     
-    if (!isEidPath(url.pathname)) return
+    if (!isInfoHashPath(url.pathname)) return
 
     // Simple endpoints used for probes
     if (url.pathname.endsWith('/keepalive/') || url.pathname.endsWith('/keepalive')) {
@@ -59,7 +59,7 @@ self.addEventListener('fetch', event => {
 
     // Build a minimal request object to send to the client
     const req = {
-      type: 'eid',
+      type: 'info_hash',
       url: event.request.url,
       method: event.request.method,
       headers: Object.fromEntries(event.request.headers.entries()),

@@ -1,10 +1,10 @@
 // Minimal BrowserServer helper for the page to respond to the sw-zion.js ServiceWorker
 // Usage:
 //   import { createBrowserServer, registerSW } from './browserServer.js'
-//   import { getDefaultServiceWorkerURL } from '../index.js'
+//   import { getDefaultServiceWorkerURL } from './index.js'
 //   await registerSW(getDefaultServiceWorkerURL())
-//   const server = createBrowserServer({ pathname: '/eid' })
-//   server.attachPackage(pkg) // pkg is your Package instance from this repo
+//   const server = createBrowserServer({ pathname: '/info_hash' })
+//   server.attachTorrent(torrent) // torrent is your Torrent instance from this repo
 
 export function registerSW(swUrl) {
   if (!('serviceWorker' in navigator)) return Promise.reject(new Error('ServiceWorker unsupported'))
@@ -12,14 +12,14 @@ export function registerSW(swUrl) {
 }
 
 export function createBrowserServer(opts = {}) {
-  const pathname = opts.pathname || '/eid'
+  const pathname = opts.pathname || '/info_hash'
   const pending = new Set()
 
   // Listen for ServiceWorker messages
   navigator.serviceWorker.addEventListener('message', async (ev) => {
     const data = ev.data
     console.debug && console.debug('[browserServer] sw message', data, 'ports=', ev.ports && ev.ports.length)
-    if (!data || data.type !== 'eid' || !ev.ports || !ev.ports.length) return
+    if (!data || data.type !== 'info_hash' || !ev.ports || !ev.ports.length) return
     const port = ev.ports[0]
     handleRequest(data, port).catch(err => {
       console.error('[browserServer] handleRequest error:', err)
@@ -27,45 +27,45 @@ export function createBrowserServer(opts = {}) {
     })
   })
 
-  // Map of active pkgs by eid or file path
-  const pkgs = new Map()
+  // Map of active torrents by info_hash or file path
+  const torrents = new Map()
 
-  function attachPackage(pkg, opts = {}) {
-    // store by eid for lookup
-    if (!pkg || !pkg.eid) throw new Error('Package must have eid')
-    pkgs.set(pkg.eid, { pkg, opts })
+  function attachTorrent(torrent, opts = {}) {
+    // store by info_hash for lookup
+    if (!torrent || !torrent.info_hash) throw new Error('Torrent must have info_hash')
+    torrents.set(torrent.info_hash, { torrent, opts })
   }
 
-  function detachPackage(pkg) {
-    if (!pkg) return
-    pkgs.delete(pkg.eid)
+  function detachTorrent(torrent) {
+    if (!torrent) return
+    torrents.delete(torrent.info_hash)
   }
 
   async function handleRequest(req, port) {
-    // req.url will contain /eid/<eid>/<path>
+    // req.url will contain /info_hash/<info_hash>/<path>
     try {
       console.debug && console.debug('[browserServer] handleRequest', req.url)
       const u = new URL(req.url)
-      const rel = u.pathname.slice(pathname.length + 1) // strip prefix '/eid/'
+      const rel = u.pathname.slice(pathname.length + 1) // strip prefix '/info_hash/'
       const parts = rel.split('/').filter(Boolean)
-      const eid = parts.shift()
+      const info_hash = parts.shift()
       // parts.join will be percent-encoded (e.g. spaces -> %20). Decode to match file names
       const rawPath = parts.join('/')
       let filePath = rawPath
       try { filePath = decodeURIComponent(rawPath) } catch (e) { /* leave as-is if decode fails */ }
 
-      const entry = pkgs.get(eid)
-      console.debug && console.debug('[browserServer] looking up pkg for', eid, 'found=', !!entry)
+      const entry = torrents.get(info_hash)
+      console.debug && console.debug('[browserServer] looking up torrent for', info_hash, 'found=', !!entry)
       if (!entry) {
         port.postMessage({ status: 404, headers: { 'Content-Type': 'text/plain' }, body: 'NOTFOUND' })
         port.postMessage(null)
         return
       }
 
-      const pkg = entry.pkg
+      const torrent = entry.torrent
       
-      // IMPORTANT: Use pkg.files (File instances with iterators) not pkg.fileList (plain objects)
-      const fileObjects = Array.isArray(pkg.files) ? pkg.files : []
+      // IMPORTANT: Use torrent.files (File instances with iterators) not torrent.fileList (plain objects)
+      const fileObjects = Array.isArray(torrent.files) ? torrent.files : []
       let file = null
       
       // Try multiple strategies to find the file
@@ -272,5 +272,5 @@ export function createBrowserServer(opts = {}) {
     }
   }
 
-  return { pathname, attachPackage, detachPackage }
+  return { pathname, attachTorrent, detachTorrent }
 }

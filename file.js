@@ -1,5 +1,5 @@
-import { EventEmitter } from 'events';
-import { MediaStream, supportsMediaSource, renderMedia } from './mediaStream.js';
+import { EventEmitter } from './event-emitter.js';
+import { MediaStream, supportsMediaSource, renderMedia } from './mediastream.js';
 
 /**
  * FileIterator - WebTorrent-compatible async iterator for streaming file data
@@ -8,7 +8,7 @@ import { MediaStream, supportsMediaSource, renderMedia } from './mediaStream.js'
 class FileIterator {
     constructor(file, opts = {}) {
         this._file = file;
-        this._package = file._package;
+        this._torrent = file._torrent;
         this._destroyed = false;
         this._notifying = false;
         this._criticalLength = 0;
@@ -27,9 +27,9 @@ class FileIterator {
         this._cursor = 0; // Bytes yielded so far
 
         // Calculate piece indices
-        this._startPiece = Math.floor(this._offset / this._package.pieceLength);
+        this._startPiece = Math.floor(this._offset / this._torrent.pieceLength);
         const endOffset = this._offset + Math.max(0, this._length - 1);
-        this._endPiece = Math.floor(endOffset / this._package.pieceLength);
+        this._endPiece = Math.floor(endOffset / this._torrent.pieceLength);
 
         // Track pending resolve/reject for verified event
         this._pending = null;
@@ -39,7 +39,7 @@ class FileIterator {
         // Critical length: prioritize pieces needed soon for streaming
         // Similar to WebTorrent: Math.min((1024 * 1024 / pieceLength) | 0, 2)
         this._criticalLength = Math.min(
-            Math.floor(1024 * 1024 / this._package.pieceLength),
+            Math.floor(1024 * 1024 / this._torrent.pieceLength),
             2
         );
 
@@ -51,11 +51,11 @@ class FileIterator {
     }
 
     _selectPieces() {
-        if (this._destroyed || !this._package) return;
+        if (this._destroyed || !this._torrent) return;
 
         // Select pieces for this file range
         // Use priority 2 for streaming selections (higher than normal downloads)
-        this._package._select?.(
+        this._torrent._select?.(
             this._startPiece,
             this._endPiece,
             2, // priority
@@ -65,8 +65,8 @@ class FileIterator {
     }
 
     _deselectPieces() {
-        if (!this._package) return;
-        this._package._deselect?.(this._startPiece, this._endPiece, 2, true);
+        if (!this._torrent) return;
+        this._torrent._deselect?.(this._startPiece, this._endPiece, 2, true);
     }
 
     _notify() {
@@ -93,10 +93,10 @@ class FileIterator {
 
         // Calculate which piece we need
         const bytePos = this._offset + this._cursor;
-        const pieceIndex = Math.floor(bytePos / this._package.pieceLength);
+        const pieceIndex = Math.floor(bytePos / this._torrent.pieceLength);
 
         // Check if piece is available
-        if (!this._package.bitfield[pieceIndex]) {
+        if (!this._torrent.bitfield[pieceIndex]) {
             // Mark pieces as critical BEFORE waiting - this triggers the download
             this._updateCritical(pieceIndex);
             
@@ -112,9 +112,9 @@ class FileIterator {
         // Get piece data
         let pieceData;
         try {
-            pieceData = await this._package.getPieceData(pieceIndex);
+            pieceData = await this._torrent.getPieceData(pieceIndex);
         } catch (err) {
-            // Package destroyed or error
+            // Torrent destroyed or error
             this.destroy();
             return { done: true, value: undefined };
         }
@@ -124,7 +124,7 @@ class FileIterator {
         }
 
         // Calculate slice within the piece
-        const pieceOffset = pieceIndex * this._package.pieceLength;
+        const pieceOffset = pieceIndex * this._torrent.pieceLength;
         const pieceStart = Math.max(0, bytePos - pieceOffset);
         const remaining = this._length - this._cursor;
         const pieceAvailable = pieceData.length - pieceStart;
@@ -141,11 +141,11 @@ class FileIterator {
      * Similar to WebTorrent's behavior in _notify where it calls critical()
      */
     _updateCritical(pieceIndex) {
-        if (this._destroyed || !this._package) return;
+        if (this._destroyed || !this._torrent) return;
 
         // Update playback position for swarm download prioritization
-        if (this._package.setPlaybackPosition) {
-            this._package.setPlaybackPosition(pieceIndex);
+        if (this._torrent.setPlaybackPosition) {
+            this._torrent.setPlaybackPosition(pieceIndex);
         }
 
         // Mark pieces as critical that are needed soon for smooth playback
@@ -153,8 +153,8 @@ class FileIterator {
         const criticalEnd = Math.min(pieceIndex + this._criticalLength, this._endPiece);
         
         // Use the range-based critical method (like WebTorrent's critical(piece, piece + criticalLength))
-        if (this._package._critical) {
-            this._package._critical(pieceIndex, criticalEnd);
+        if (this._torrent._critical) {
+            this._torrent._critical(pieceIndex, criticalEnd);
         }
     }
 
@@ -165,7 +165,7 @@ class FileIterator {
         if (this._destroyed) return;
 
         // Already have it?
-        if (this._package.bitfield[pieceIndex]) return;
+        if (this._torrent.bitfield[pieceIndex]) return;
 
         return new Promise((resolve, reject) => {
             if (this._destroyed) {
@@ -193,8 +193,8 @@ class FileIterator {
                     clearInterval(this._criticalInterval);
                     this._criticalInterval = null;
                 }
-                this._package?.removeListener?.('verified', onVerified);
-                this._package?.removeListener?.('close', onDestroy);
+                this._torrent?.removeListener?.('verified', onVerified);
+                this._torrent?.removeListener?.('close', onDestroy);
                 this._verifiedHandler = null;
                 this._closeHandler = null;
                 this._pending = null;
@@ -202,23 +202,23 @@ class FileIterator {
 
             this._verifiedHandler = onVerified;
             this._closeHandler = onDestroy;
-            this._package.on('verified', onVerified);
-            this._package.on('close', onDestroy);
+            this._torrent.on('verified', onVerified);
+            this._torrent.on('close', onDestroy);
 
             // Periodically re-trigger critical piece requests in case peers become available
             // Similar to WebTorrent's continuous critical calling in _notify
             this._criticalInterval = setInterval(() => {
-                if (this._destroyed || this._package?.bitfield?.[pieceIndex]) {
+                if (this._destroyed || this._torrent?.bitfield?.[pieceIndex]) {
                     cleanup();
                     resolve();
                     return;
                 }
                 // Re-mark as critical to trigger requests from newly available peers
-                this._package?._critical?.(pieceIndex);
+                this._torrent?._critical?.(pieceIndex);
             }, 1000);
 
             // Double check - piece might have arrived while setting up listener
-            if (this._package.bitfield[pieceIndex]) {
+            if (this._torrent.bitfield[pieceIndex]) {
                 cleanup();
                 resolve();
             }
@@ -245,11 +245,11 @@ class FileIterator {
         this._deselectPieces();
 
         // Cleanup event listeners
-        if (this._verifiedHandler && this._package) {
-            this._package.removeListener('verified', this._verifiedHandler);
+        if (this._verifiedHandler && this._torrent) {
+            this._torrent.removeListener('verified', this._verifiedHandler);
         }
-        if (this._closeHandler && this._package) {
-            this._package.removeListener('close', this._closeHandler);
+        if (this._closeHandler && this._torrent) {
+            this._torrent.removeListener('close', this._closeHandler);
         }
 
         // Resolve pending promise if any
@@ -260,7 +260,7 @@ class FileIterator {
 
         this._file?.emit?.('return');
         this._file = null;
-        this._package = null;
+        this._torrent = null;
     }
 
     /**
@@ -327,7 +327,7 @@ function getMimeType(filename) {
 export class File extends EventEmitter {
     constructor(pkg, fileInfo) {
         super();
-        this._package = pkg;
+        this._torrent = pkg;
         this._destroyed = false;
         this._fileStreams = new Set();
         this._iterators = new Set();
@@ -351,9 +351,9 @@ export class File extends EventEmitter {
         }
     }
 
-    // Keep backward-compatible getter for package
-    get package() {
-        return this._package;
+    // Keep backward-compatible getter for torrent
+    get torrent() {
+        return this._torrent;
     }
 
     getPath() {
@@ -361,22 +361,22 @@ export class File extends EventEmitter {
     }
 
     get downloaded() {
-        if (this._destroyed || !this._package.bitfield) return 0;
+        if (this._destroyed || !this._torrent.bitfield) return 0;
 
         let downloaded = 0;
         for (let index = this._startPiece; index <= this._endPiece; index++) {
-            const pieceLength = this._package._pieceSize(index);
-            const pieceDownloaded = this._package.bitfield[index]
+            const pieceLength = this._torrent._pieceSize(index);
+            const pieceDownloaded = this._torrent.bitfield[index]
                 ? pieceLength
-                : (this._package.pieces?.get?.(index)?.received || 0);
+                : (this._torrent.pieces?.get?.(index)?.received || 0);
 
             if (index === this._startPiece) {
                 // First piece may have an offset from previous file
-                const irrelevantFirstPieceBytes = this.offset % this._package.pieceLength;
+                const irrelevantFirstPieceBytes = this.offset % this._torrent.pieceLength;
                 downloaded += Math.max(0, pieceDownloaded - Math.min(irrelevantFirstPieceBytes, pieceDownloaded));
             } else if (index === this._endPiece) {
                 // Last piece may have irrelevant bytes from next file
-                const irrelevantLastPieceBytes = pieceLength - ((this.offset + this.length) % this._package.pieceLength || pieceLength);
+                const irrelevantLastPieceBytes = pieceLength - ((this.offset + this.length) % this._torrent.pieceLength || pieceLength);
                 downloaded += Math.max(0, pieceDownloaded - Math.min(irrelevantLastPieceBytes, pieceDownloaded));
             } else {
                 downloaded += pieceDownloaded;
@@ -395,12 +395,46 @@ export class File extends EventEmitter {
 
     select(priority = 0) {
         if (this.length === 0) return;
-        this._package.selectRange(this._startPiece, this._endPiece, priority);
+        this.selected = true;
+        this._torrent.selectRange(this._startPiece, this._endPiece, priority);
     }
 
     deselect() {
         if (this.length === 0) return;
-        this._package.deselectRange(this._startPiece, this._endPiece);
+        this.selected = false;
+        this._torrent.deselectRange(this._startPiece, this._endPiece);
+    }
+
+    /**
+     * Pause (deselect) this file's download. Pieces already downloaded are kept.
+     * @returns {boolean} the new selected state
+     */
+    pause() {
+        if (this._torrent && !this._torrent.destroyed) {
+            this._torrent.setFileSelected(this, false);
+        }
+        this.selected = false;
+        return this.selected;
+    }
+
+    /**
+     * Resume (re-select) this file's download.
+     * @returns {boolean} the new selected state
+     */
+    resume() {
+        if (this._torrent && !this._torrent.destroyed) {
+            this._torrent.setFileSelected(this, true);
+        }
+        this.selected = true;
+        return this.selected;
+    }
+
+    /**
+     * Toggle this file between paused and downloading.
+     * @returns {boolean} the new selected state
+     */
+    toggle() {
+        return this.selected !== false ? this.pause() : this.resume();
     }
 
     async *[Symbol.asyncIterator](opts = {}) {
@@ -462,10 +496,10 @@ export class File extends EventEmitter {
      * Get the streaming URL for this file via the BrowserServer
      */
     get streamURL() {
-        if (!this._package.client?._server) {
+        if (!this._torrent.client?._server) {
             throw new Error('No server created');
         }
-        return `${this._package.client._server.pathname}/${this._package.eid}/${encodeURIComponent(this.getPath())}`;
+        return `${this._torrent.client._server.pathname}/${this._torrent.info_hash}/${encodeURIComponent(this.getPath())}`;
     }
 
     /**
@@ -562,7 +596,7 @@ export class File extends EventEmitter {
         }
 
         // Fallback: try to use ServiceWorker streaming URL if server exists
-        const client = this._package?.client;
+        const client = this._torrent?.client;
         if (client?._server) {
             const worker = client.serviceWorker || (navigator?.serviceWorker?.controller ?? null);
             if (worker && (!worker.state || worker.state === 'activated')) {
@@ -614,7 +648,7 @@ export class File extends EventEmitter {
     _checkDone() {
         if (this._destroyed || this.done) return;
         for (let i = this._startPiece; i <= this._endPiece; i++) {
-            if (!this._package.bitfield[i]) return;
+            if (!this._torrent.bitfield[i]) return;
         }
         this.done = true;
         this.emit('done');
@@ -625,7 +659,7 @@ export class File extends EventEmitter {
      */
     _destroy() {
         this._destroyed = true;
-        this._package = null;
+        this._torrent = null;
 
         // Cancel all file streams
         for (const stream of this._fileStreams) {

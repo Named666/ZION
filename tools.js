@@ -1,0 +1,194 @@
+import { schnorr } from '@noble/curves/secp256k1.js';
+import { bech32 } from '@scure/base';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { verifyEvent, serializeEvent, matchFilters } from './nostr-core.mjs';
+export { verifyEvent, serializeEvent, matchFilters };
+const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+export function getEventHash(event) {
+    return hex(sha256(new TextEncoder().encode(serializeEvent(event))));
+}
+function encode(prefix, value) {
+    if (!/^[a-f0-9]{64}$/i.test(value)) throw new Error('Expected a 32-byte hex key');
+    const bytes = Uint8Array.from(value.match(/../g), v => parseInt(v, 16));
+    return bech32.encode(prefix, bech32.toWords(bytes));
+}
+export const nip19 = {
+    npubEncode: value => encode('npub', value),
+    nsecEncode: value => encode('nsec', value),
+    noteEncode: value => encode('note', value),
+    decode(value) {
+        const { prefix, words } = bech32.decode(value, 5000);
+        if (!['npub', 'nsec', 'note'].includes(prefix)) throw new Error('Unsupported NIP-19 type');
+        const bytes = Uint8Array.from(bech32.fromWords(words));
+        if (bytes.length !== 32) throw new Error('Expected a 32-byte identifier');
+        return { type: prefix, data: prefix === 'nsec' ? bytes : hex(bytes) };
+    }
+};
+export const kinds = Object.freeze({
+    Metadata: 0, ShortTextNote: 1, RecommendRelay: 2, Contacts: 3,
+    EncryptedDirectMessage: 4, EventDeletion: 5, Repost: 6, Reaction: 7,
+    Seal: 13, PrivateDirectMessage: 14, GiftWrap: 1059, RelayList: 10002,
+    isRegular: kind => kind >= 1000 && kind < 10000 || kind === 1 || kind === 2,
+    isReplaceable: kind => kind === 0 || kind === 3 || kind >= 10000 && kind < 20000,
+    isEphemeral: kind => kind >= 20000 && kind < 30000,
+    isParameterizedReplaceable: kind => kind >= 30000 && kind < 40000
+});
+
+export class Relay {
+    constructor(url, { websocketImplementation = globalThis.WebSocket } = {}) {
+        this.WebSocket = websocketImplementation;
+        this.url = url;
+        this.subscriptions = new Map();
+        this.openSubs = this.subscriptions;
+        this.pending = new Map();
+        this.status = 3;
+        this.connected = false;
+    }
+    static async connect(url, options) {
+        const relay = new Relay(url);
+        await relay.connect(options);
+        return relay;
+    }
+    connect({ timeout = 10000 } = {}) {
+        if (this.connected) return Promise.resolve();
+        if (this.connecting) return this.connecting;
+        this.status = 0;
+        this.connecting = new Promise((resolve, reject) => {
+            const socket = this.socket = new this.WebSocket(this.url);
+            const timer = setTimeout(() => {
+                reject(new Error('Relay connection timed out'));
+                socket.close();
+            }, timeout);
+            socket.onopen = () => {
+                clearTimeout(timer);
+                this.connected = true;
+                this.status = 1;
+                resolve();
+            };
+            socket.onerror = () => {
+                clearTimeout(timer);
+                reject(new Error('Relay connection failed'));
+            };
+            socket.onclose = () => {
+                clearTimeout(timer);
+                this.connected = false;
+                this.status = 3;
+                reject(new Error('Relay closed'));
+                for (const finish of [...this.pending.values()]) finish(false, 'Relay closed');
+                for (const sub of [...this.subscriptions.values()]) sub.close('Relay closed');
+                this.onclose?.();
+            };
+            socket.onmessage = ({ data }) => this.receive(data);
+        }).finally(() => { this.connecting = null; });
+        return this.connecting;
+    }
+    receive(data) {
+        let frame;
+        try { frame = JSON.parse(data); } catch { return; }
+        if (!Array.isArray(frame)) return;
+        const [type, id, value, reason] = frame;
+        if (type === 'OK') {
+            if (typeof value === 'boolean') this.pending.get(id)?.(value, reason);
+            return;
+        }
+        const sub = this.subscriptions.get(id);
+        if (!sub) return;
+        if (type === 'EVENT' && verifyEvent(value) && matchFilters(sub.filters, value) && !sub.seen.has(value.id)) {
+            sub.seen.add(value.id);
+            sub.handlers.onevent?.(value);
+        }
+        if (type === 'EOSE') sub.handlers.oneose?.();
+        if (type === 'CLOSED') sub.close(value);
+    }
+    subscribe(filters, handlers = {}) {
+        if (!this.connected) throw new Error('Relay disconnected');
+        const id = crypto.randomUUID();
+        const sub = {
+            filters, handlers, seen: new Set(),
+            close: (reason = 'Subscription closed') => {
+                if (!this.subscriptions.delete(id)) return;
+                if (this.connected) this.socket.send(JSON.stringify(['CLOSE', id]));
+                handlers.onclose?.(reason);
+            }
+        };
+        this.subscriptions.set(id, sub);
+        try { this.socket.send(JSON.stringify(['REQ', id, ...filters])); }
+        catch (error) { sub.close(error.message); throw error; }
+        return sub;
+    }
+    publish(event, { timeout = 10000 } = {}) {
+        if (!this.connected) return Promise.reject(new Error('Relay disconnected'));
+        if (!verifyEvent(event)) return Promise.reject(new Error('Invalid event'));
+        if (this.pending.has(event.id)) return Promise.reject(new Error('Publication already pending'));
+        return new Promise((resolve, reject) => {
+            const finish = (ok, reason) => {
+                clearTimeout(timer);
+                this.pending.delete(event.id);
+                if (ok) resolve(reason); else reject(new Error(reason || 'Relay rejected event'));
+            };
+            const timer = setTimeout(() => finish(false, 'Publication timed out'), timeout);
+            this.pending.set(event.id, finish);
+            try { this.socket.send(JSON.stringify(['EVENT', event])); }
+            catch (error) { finish(false, error.message); }
+        });
+    }
+    close() { this.socket?.close(); }
+}
+export class SimplePool {
+    constructor() { this.relays = new Map(); }
+    ensureRelay(url) {
+        if (!this.relays.has(url)) {
+            const promise = Relay.connect(url).catch(error => {
+                this.relays.delete(url);
+                throw error;
+            });
+            this.relays.set(url, promise);
+        }
+        return this.relays.get(url).then(relay => relay.connect().then(() => relay));
+    }
+    publish(urls, event) {
+        return urls.map(url => this.ensureRelay(url).then(relay => relay.publish(event)));
+    }
+    subscribeMany(urls, filters, handlers = {}) {
+        const subs = [];
+        const seen = new Set();
+        let closed = false;
+        let remaining = urls.length;
+        const finish = () => { if (--remaining === 0 && !closed) handlers.oneose?.(); };
+        if (!remaining) queueMicrotask(() => { if (!closed) handlers.oneose?.(); });
+        for (const url of urls) {
+            let finished = false;
+            const end = () => { if (!finished) { finished = true; finish(); } };
+            this.ensureRelay(url).then(relay => {
+                if (closed) return;
+                subs.push(relay.subscribe(filters, {
+                    onevent: event => {
+                        if (seen.has(event.id)) return;
+                        seen.add(event.id);
+                        handlers.onevent?.(event);
+                    },
+                    oneose: end,
+                    onclose: end
+                }));
+            }).catch(end);
+        }
+        return { close() { closed = true; for (const sub of subs) sub.close(); } };
+    }
+    close(urls = [...this.relays.keys()]) {
+        for (const url of urls) {
+            const relay = this.relays.get(url);
+            this.relays.delete(url);
+            relay?.then(value => value.close()).catch(() => {});
+        }
+    }
+}
+
+
+export function generateSecretKey() { return schnorr.utils.randomSecretKey(); }
+export function getPublicKey(secretKey) { return hex(schnorr.getPublicKey(secretKey)); }
+export function finalizeEvent(template, secretKey) {
+    const event = { ...template, pubkey: getPublicKey(secretKey) };
+    event.id = getEventHash(event);
+    event.sig = hex(schnorr.sign(Uint8Array.from(event.id.match(/../g), v => parseInt(v, 16)), secretKey));
+    return event;
+}

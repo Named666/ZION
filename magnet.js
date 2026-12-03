@@ -1,8 +1,12 @@
-// Parse a magnet URL and return the eid (hex string, including any prefix)
+// Parse a magnet URL and return the info_hash (hex string, including any prefix)
 export function parseMagnet(magnetUrl) {
   if (typeof magnetUrl !== 'string') return null;
-  const match = magnetUrl.match(/xt=urn:btih:([a-fA-F0-9]+)/);
-  return match ? match[1] : null;
+  try {
+    const url = new URL(magnetUrl);
+    if (url.protocol !== 'magnet:') return null;
+    const match = /^urn:btih:([a-f0-9]{64})$/i.exec(url.searchParams.get('xt') || '');
+    return match ? match[1].toLowerCase() : null;
+  } catch { return null; }
 }
 
 // Minimal B‑encode serializer
@@ -16,8 +20,8 @@ async function* join (streams) {
   }
 }
 
-// compute SHA‑256 for each piece
-async function sha256(buf) {
+// compute SHA‑1 for each piece (32 bytes, per .torrent spec)
+export async function sha256(buf) {
   const hash = await crypto.subtle.digest('SHA-256', buf);
   return new Uint8Array(hash);
 }
@@ -66,8 +70,8 @@ async function buildPieces(files, pieceLength, onProgress) {
   return { pieces: pieceBuffers, length: total };
 }
 
-// main create package function
-export async function createPackage(files, opts = {}, onProgress) {
+// main create torrent function
+export async function createTorrent(files, opts = {}, onProgress) {
   opts = {...opts};
   const name = opts.name || (files.length === 1 ? files[0].name : `File - ${Date.now()}`);
   const info = {};
@@ -95,7 +99,7 @@ export async function createPackage(files, opts = {}, onProgress) {
     encoding: 'UTF-8'
   };
   if (opts.comment) meta.comment = opts.comment;
-  // If trackers were provided, populate announce and announce-list per .package spec
+  // If trackers were provided, populate announce and announce-list per .torrent spec
   if (opts.trackers) {
     const trackers = Array.isArray(opts.trackers) ? opts.trackers.flat() : [opts.trackers];
     if (trackers.length > 0) {
@@ -104,20 +108,15 @@ export async function createPackage(files, opts = {}, onProgress) {
     }
   }
 
-  // bencode() returns a Uint8Array; use it directly as the package bytes.
+  // bencode() returns a Uint8Array; use it directly as the torrent bytes.
   const be = bencode(meta);
   const beBuf = be;
   // Hash the raw bencoded 'info' dictionary bytes
   const infoBencoded = bencode(info);
   const infoHashBuf = await sha256(infoBencoded);
-  // Add 1-byte prefix for type designation (e.g., 0x00 for default Package, 0x01 for chat room, 0x02 and 0x03 for secp256k1/pubkey-based IDs for user profiles)
-  const prefix = opts.eidPrefix !== undefined ? opts.eidPrefix : 0x00;
-  const paddedEidBuf = new Uint8Array(1 + infoHashBuf.byteLength);
-  paddedEidBuf[0] = prefix;
-  paddedEidBuf.set(new Uint8Array(infoHashBuf), 1);
-  const eid = Array.from(paddedEidBuf).map(b=>b.toString(16).padStart(2,'0')).join('');
-  // Build magnet link with trackers (&tr=)
-  let magnet = `magnet:?xt=urn:btih:${eid}&dn=${encodeURIComponent(name)}`;
+  // Add 1-byte prefix for type designation (e.g., 0x00 for default Torrent, 0x02 and 0x03 for secp256k1/pubkey-based IDs for user profiles)
+  const info_hash = Array.from(new Uint8Array(infoHashBuf), b => b.toString(16).padStart(2, '0')).join('');
+  let magnet = `magnet:?xt=urn:btih:${info_hash}&dn=${encodeURIComponent(name)}`;
   let trackers = [];
   if (opts.trackers && Array.isArray(opts.trackers)) {
     trackers = opts.trackers.flat();
@@ -127,43 +126,11 @@ export async function createPackage(files, opts = {}, onProgress) {
   }
   // Return metadata in the shape DHT expects
   const metaOut = { raw: beBuf, parsed: meta, pieceLength };
-  return { package: beBuf, eid, magnet, trackers, meta: metaOut };
+  return { torrent: beBuf, info_hash, magnet, trackers, meta: metaOut };
 }
 
-// Create a DHT chat room: hash room name, add 1-byte prefix, and build minimal metadata
-export async function createRoom(roomName, opts = {}) {
-  // Prefix 0x01 for chat room
-  const prefix = opts.eidPrefix !== undefined ? opts.eidPrefix : 0x01;
-  // Hash the room name as UTF-8
-  const encoder = new TextEncoder();
-  const nameBuf = encoder.encode(roomName);
-  const hashBuf = await sha256(nameBuf);
-  // Add prefix
-  const paddedEidBuf = new Uint8Array(1 + hashBuf.length);
-  paddedEidBuf[0] = prefix;
-  paddedEidBuf.set(hashBuf, 1);
-  const eid = Array.from(paddedEidBuf).map(b=>b.toString(16).padStart(2,'0')).join('');
-  // Minimal metadata for a chat room
-  const info = { name: roomName, type: 'chat' };
-  const meta = {
-    info,
-    'creation date': opts.creationDate ? Math.floor(opts.creationDate/1000) : Math.floor(Date.now()/1000),
-    'created by': opts.createdBy || 'Anonymous',
-    encoding: 'UTF-8'
-  };
-  if (opts.comment) meta.comment = opts.comment;
-  // Bencode the metadata (optional, for future use)
-  // utils.bencode() returns a Uint8Array already; use it directly.
-  const be = bencode(meta);
-  const beBuf = be;
-  // Build a magnet link for the room
-  let magnet = `magnet:?xt=urn:btih:${eid}&dn=${encodeURIComponent(roomName)}&type=chat`;
-  let trackers = [];
-  if (opts.trackers && Array.isArray(opts.trackers)) {
-    trackers = opts.trackers.flat();
-    for (const tr of trackers) {
-      magnet += `&tr=${encodeURIComponent(tr)}`;
-    }
-  }
-  return { room: beBuf, eid, magnet };
+export async function createRoom(roomName) {
+    if (typeof roomName !== 'string' || !roomName.length) throw new Error('Room name required');
+    const info_hash = Array.from(await sha256(new TextEncoder().encode(roomName)), b => b.toString(16).padStart(2, '0')).join('');
+    return { info_hash, magnet: 'magnet:?xt=urn:btih:' + info_hash + '&dn=' + encodeURIComponent(roomName) + '&type=chat' };
 }

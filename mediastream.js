@@ -1,5 +1,5 @@
 /**
- * Media streaming utilities for ZION
+ * Media streaming utilities
  * 
  * For video playback in browsers, we support two modes:
  * 1. Blob URL mode - For fully downloaded files, creates a blob URL
@@ -10,7 +10,7 @@
  * The ServiceWorker approach lets the browser handle media parsing natively.
  */
 
-import { EventEmitter } from 'events';
+import { EventEmitter } from './event-emitter.js';
 
 // File extensions that are streamable media
 const VIDEO_EXTS = ['.mp4', '.m4v', '.webm', '.mkv', '.avi', '.mov', '.ogv', '.ogg'];
@@ -113,7 +113,7 @@ export class MediaRenderer extends EventEmitter {
         }
         
         this._file = file;
-        this._package = file._package;
+        this._torrent = file._torrent;
         this._elem = elem;
         this._opts = opts;
         
@@ -133,7 +133,7 @@ export class MediaRenderer extends EventEmitter {
     }
     
     _determineMode() {
-        const client = this._package?.client;
+        const client = this._torrent?.client;
         
         // If file is complete, use blob URL directly
         if (this._file.progress >= 1) {
@@ -223,7 +223,7 @@ export class MediaRenderer extends EventEmitter {
         const url = URL.createObjectURL(mediaSource);
         this._elem.src = url;
 
-        this._package.on('verified', this._onPieceVerified);
+        this._torrent.on('verified', this._onPieceVerified);
         this._elem.addEventListener('error', this._onMediaError);
 
         const sourceOpenPromise = new Promise((resolve, reject) => {
@@ -370,7 +370,7 @@ export class MediaRenderer extends EventEmitter {
     }
     
     async _setupStreamMode() {
-        const client = this._package?.client;
+        const client = this._torrent?.client;
         if (!client?._server) {
             console.warn('[MediaRenderer] No server available, falling back to blob mode');
             this._mode = 'blob';
@@ -399,9 +399,9 @@ export class MediaRenderer extends EventEmitter {
             streamURL = this._file.streamURL;
         } catch (e) {
             // Fallback: construct URL manually
-            const pathname = client._server.pathname || '/eid';
+            const pathname = client._server.pathname || '/info_hash';
             const filePath = this._file.getPath?.() || this._file.name;
-            streamURL = `${pathname}/${this._package.eid}/${encodeURIComponent(filePath)}`;
+            streamURL = `${pathname}/${this._torrent.info_hash}/${encodeURIComponent(filePath)}`;
         }
         
         console.log('[MediaRenderer] Using stream URL:', streamURL);
@@ -409,7 +409,7 @@ export class MediaRenderer extends EventEmitter {
         this._elem.src = streamURL;
         
         // Set up progress tracking
-        this._package.on('verified', this._onPieceVerified);
+        this._torrent.on('verified', this._onPieceVerified);
         this._elem.addEventListener('error', this._onMediaError);
         
         // Wait for loadedmetadata to confirm it's working
@@ -504,7 +504,7 @@ export class MediaRenderer extends EventEmitter {
         this._file.select(2);
         
         // Set up progress tracking
-        this._package.on('verified', this._onPieceVerified);
+        this._torrent.on('verified', this._onPieceVerified);
         
         // If file is already complete, create blob immediately
         if (this._file.progress >= 1) {
@@ -630,8 +630,8 @@ export class MediaRenderer extends EventEmitter {
         this._destroyed = true;
         
         // Remove event listeners
-        if (this._package) {
-            this._package.removeListener('verified', this._onPieceVerified);
+        if (this._torrent) {
+            this._torrent.removeListener('verified', this._onPieceVerified);
         }
         
         if (this._elem) {
@@ -645,7 +645,7 @@ export class MediaRenderer extends EventEmitter {
         }
         
         this._file = null;
-        this._package = null;
+        this._torrent = null;
         this._elem = null;
         
         this.emit('close');

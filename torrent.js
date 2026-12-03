@@ -1,8 +1,9 @@
-import { EventEmitter } from 'events';
-import { sha256 } from '@noble/hashes/sha2.js';
+import { sha256 as digestInfo } from '@noble/hashes/sha2.js';
 import { File } from './file.js';
-import { bdecode, devlog, fromHex, toHex } from './utils.js';
+import { bencode, bdecode, devlog, fromHex, toHex } from './utils.js';
+import { EventEmitter } from './event-emitter.js';
 import { WIRE_MSG } from './wire.js';
+import { sha256 } from './magnet.js';
 
 const DEFAULT_PIECE_LENGTH = 16 * 1024;
 const MAX_REQUESTS_PER_PEER = 6;          // Conservative limit per peer to avoid overwhelming datachannel
@@ -41,7 +42,7 @@ function normalizeToUint8Array(value) {
             try {
                 return fromHex(trimmed);
             } catch (err) {
-                devlog('[Package] normalizeToUint8Array: hex parse failed, falling back to UTF-8', err?.message);
+                devlog('[Torrent] normalizeToUint8Array: hex parse failed, falling back to UTF-8', err?.message);
             }
         }
         return encodeUtf8String(value);
@@ -70,12 +71,13 @@ function bufferEquals(a, b) {
     return true;
 }
 
-export class Package extends EventEmitter {
-    constructor(eid, client, opts = {}) {
+export class Torrent extends EventEmitter {
+    constructor(info_hash, client, opts = {}) {
         super();
         this.client = client;
-        this.eid = typeof eid === 'string' ? eid : toHex(eid);
-        this.infoHash = this.eid; // Alias for WebTorrent compatibility
+        this.info_hash = (typeof info_hash === 'string' ? info_hash : toHex(info_hash)).toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(this.info_hash)) throw new Error('Expected a 32-byte info_hash');
+        this.infoHash = this.info_hash; // Alias for WebTorrent compatibility
         this.magnet = opts.magnet || null;
         this.trackers = opts.trackers || [];
         this.mode = opts.mode || (opts.meta?.isLocal ? 'seeding' : 'downloading');
@@ -83,7 +85,7 @@ export class Package extends EventEmitter {
         this.meta = opts.meta || null;
         this.raw = opts.meta?.raw || null;
         this.parsedInfo = opts.meta?.parsed?.info || null;
-        this.name = opts.meta?.parsed?.info?.name || this.eid;
+        this.name = opts.meta?.parsed?.info?.name || this.info_hash;
 
         this.pieceLength = opts.meta?.pieceLength || opts.pieceLength || DEFAULT_PIECE_LENGTH;
         this.length = 0;
@@ -92,7 +94,7 @@ export class Package extends EventEmitter {
         this.pieceHashes = [];
 
         /**
-         * Files of the package
+         * Files of the torrent
          * @type {File[]}
          */
         this.files = [];
@@ -134,7 +136,7 @@ export class Package extends EventEmitter {
         this._pumpTimer = null;                  // Timer for scheduled pump
 
         this.sourceFiles = opts.filesSource || null;
-        this._eidBytes = null;
+        this._info_hashBytes = null;
 
         // Stats
         this.received = 0;
@@ -146,7 +148,7 @@ export class Package extends EventEmitter {
         // Listen for peer disconnection from DHT
         this._onPeerLost = (peerId) => {
             if (this.peers.has(peerId)) {
-                devlog('[Package] Peer lost from DHT:', peerId.slice(0, 8));
+                devlog('[Torrent] Peer lost from DHT:', peerId.slice(0, 8));
                 this.detachPeer(peerId);
             }
         };
@@ -220,7 +222,7 @@ export class Package extends EventEmitter {
     this.meta = { raw: rawBytes, parsed };
     this.raw = rawBytes;
         this.parsedInfo = info;
-        this.name = info.name || this.eid;
+        this.name = info.name || this.info_hash;
         this.pieceLength = info['piece length'] || this.pieceLength || DEFAULT_PIECE_LENGTH;
 
         if (Array.isArray(info.files)) {
@@ -252,8 +254,8 @@ export class Package extends EventEmitter {
             }
         } else if (this.length) {
             const flattened = {
-                path: [info.name || this.eid],
-                name: info.name || this.eid,
+                path: [info.name || this.info_hash],
+                name: info.name || this.info_hash,
                 length: this.length,
                 offset: 0
             };
@@ -265,10 +267,15 @@ export class Package extends EventEmitter {
         this.filePieceRange = { start: 0, end: this.totalPieces - 1 };
         this.metadataReady = true;
         this.ready = true;
-        
+
         // Initialize piece rarity array
         this._pieceRarity = new Array(this.totalPieces).fill(0);
-        
+
+        // Auto-select all files for download by default (per-file pause/deselect
+        // will remove them from the selection set via setFileSelected)
+        for (const file of this.files) file.selected = true;
+        this._recomputeSelections();
+
         this.emit('metadata', this);
         this.emit('ready');
         
@@ -355,7 +362,7 @@ export class Package extends EventEmitter {
         }
         const expectedHash = this.pieceHashes[index];
         if (expectedHash) {
-            const digest = sha256(data);
+            const digest = await sha256(data);
             if (!bufferEquals(digest, expectedHash)) {
                 throw new Error(`Piece ${index} hash mismatch while importing`);
             }
@@ -384,7 +391,7 @@ export class Package extends EventEmitter {
                 try {
                     peer.wire.sendHave(index);
                 } catch (err) {
-                    devlog('[Package]', 'sendHave error', err?.message);
+                    devlog('[Torrent]', 'sendHave error', err?.message);
                 }
             }
         }
@@ -393,7 +400,7 @@ export class Package extends EventEmitter {
     }
 
     /**
-     * Check if files/package are done downloading
+     * Check if files/torrent are done downloading
      */
     _checkDone() {
         if (this.destroyed) return;
@@ -414,9 +421,11 @@ export class Package extends EventEmitter {
             }
         }
 
-        // Check if entire package is done
-        const allDone = this.files.every(file => file.done);
-        if (!this.done && allDone && this.isComplete()) {
+        // Check if entire torrent is done
+        // Only selected files block completion (deselected files are skipped)
+        const activeFiles = this.files.filter(f => f.selected !== false);
+        const allDone = activeFiles.length > 0 && activeFiles.every(file => file.done);
+        if (!this.done && allDone) {
             this.done = true;
             this.mode = 'seeding';
             this.emit('done', this);
@@ -426,12 +435,12 @@ export class Package extends EventEmitter {
     }
 
     async getPieceData(index) {
-        if (this.destroyed) throw new Error('Package is destroyed');
+        if (this.destroyed) throw new Error('Torrent is destroyed');
         if (this.pieceStore.has(index)) {
             return this.pieceStore.get(index);
         }
         return new Promise((resolve, reject) => {
-            if (this.destroyed) return reject(new Error('Package is destroyed'));
+            if (this.destroyed) return reject(new Error('Torrent is destroyed'));
             const waiters = this.waitingPieces.get(index) || [];
             waiters.push(resolve);
             this.waitingPieces.set(index, waiters);
@@ -439,7 +448,7 @@ export class Package extends EventEmitter {
     }
 
     /**
-     * Destroy the package and cleanup resources
+     * Destroy the torrent and cleanup resources
      */
     destroy(cb) {
         if (this.destroyed) {
@@ -518,7 +527,7 @@ export class Package extends EventEmitter {
      * @param {boolean} isStreamSelection - Whether this is for streaming (affects GC behavior)
      */
     _select(start, end, priority = 0, notify = null, isStreamSelection = false) {
-        if (this.destroyed) throw new Error('Package is destroyed');
+        if (this.destroyed) throw new Error('Torrent is destroyed');
 
         start = start ?? 0;
         end = end ?? (this.totalPieces - 1);
@@ -556,7 +565,7 @@ export class Package extends EventEmitter {
      * @param {boolean} isStreamSelection - Match stream selection flag
      */
     _deselect(start, end, priority = 0, isStreamSelection = false) {
-        if (this.destroyed) throw new Error('Package is destroyed');
+        if (this.destroyed) throw new Error('Torrent is destroyed');
 
         const idx = this._selections.findIndex(s => 
             s.from === start && 
@@ -632,6 +641,114 @@ export class Package extends EventEmitter {
         this.deselect(start, end);
     }
 
+    // --- Per-file download control ---
+
+    /**
+     * Rebuild the plain (non-stream) selections from the selected files.
+     * Stream selections (from FileIterator) are preserved untouched.
+     * Adjacent file piece ranges are merged to reduce selection count.
+     */
+    _recomputeSelections() {
+        if (!this.ready || this.destroyed) return;
+
+        // Keep only stream selections
+        this._selections = this._selections.filter(s => s.isStreamSelection);
+
+        // Merge selected files' piece ranges (sorted, coalesced)
+        const ranges = [];
+        for (const file of this.files) {
+            if (!file.selected || file.length === 0) continue;
+            const from = file._startPiece;
+            const to = file._endPiece;
+            const last = ranges[ranges.length - 1];
+            if (last && from <= last.to + 1) {
+                last.to = Math.max(last.to, to);
+            } else {
+                ranges.push({ from, to });
+            }
+        }
+        for (const r of ranges) {
+            this._selections.push({ from: r.from, to: r.to, offset: 0, priority: 0, notify: null, isStreamSelection: false });
+        }
+
+        // Sort by priority descending (consistent with _select)
+        this._selections.sort((a, b) => b.priority - a.priority);
+        this._updateSelections();
+    }
+
+    /**
+     * Set of piece indices we are allowed to request, derived from selections.
+     * Returns null when ALL pieces are selected (fast path: no filtering).
+     * Returns an empty set only when the user deselected everything.
+     */
+    _allowedPieceSet() {
+        if (!this._selections || this._selections.length === 0) return new Set();
+        // Fast path: one selection covering every piece
+        if (this._selections.length === 1 &&
+            this._selections[0].from === 0 &&
+            this._selections[0].to >= this.totalPieces - 1) {
+            return null;
+        }
+        const allowed = new Set();
+        for (const s of this._selections) {
+            for (let i = s.from; i <= s.to; i++) allowed.add(i);
+        }
+        return allowed;
+    }
+
+    /**
+     * Select or deselect an individual file for download.
+     * Deselecting cancels that file's in-flight piece requests.
+     * @param {File|string} fileOrName - File instance, file name, or full path
+     * @param {boolean} selected
+     */
+    setFileSelected(fileOrName, selected) {
+        const file = typeof fileOrName === 'string'
+            ? this.files.find(f => f.name === fileOrName || f.getPath() === fileOrName)
+            : fileOrName;
+        if (!file || this.destroyed) return;
+
+        const wasSelected = file.selected !== false;
+        file.selected = !!selected;
+        if (wasSelected === file.selected) return;
+
+        if (!file.selected) {
+            this._cancelFileRequests(file);
+        } else if (this.done && !this.isComplete()) {
+            // Torrent was marked done while some files were deselected and their
+            // pieces are still missing - un-complete and resume downloading.
+            this.done = false;
+            this.mode = 'downloading';
+            this._startTimeoutChecker();
+        }
+
+        this._recomputeSelections();
+        this.emit('fileSelectionChanged', { file, selected: file.selected });
+    }
+
+    /**
+     * Cancel all in-flight piece requests for a file's piece range.
+     */
+    _cancelFileRequests(file) {
+        for (let i = file._startPiece; i <= file._endPiece; i++) {
+            // Cancel in-flight wire requests (best-effort CANCEL message)
+            const inflight = this._inflightRequests.get(i);
+            if (inflight) {
+                const peer = this.peers.get(inflight.peerId);
+                if (peer?.wire) {
+                    try {
+                        peer.wire.sendCancel(i, inflight.begin || 0, inflight.length || this._pieceSize(i));
+                    } catch {}
+                }
+                this._inflightRequests.delete(i);
+            }
+            this.inflightPieces.delete(i);
+            for (const peer of this.peers.values()) {
+                peer.pendingPieces?.delete(i);
+            }
+        }
+    }
+
     /**
      * Update selection state and interest
      */
@@ -684,7 +801,7 @@ export class Package extends EventEmitter {
 
     attachPeer(peerId, protocols = {}) {
         if (!peerId || this.destroyed) return;
-        devlog('[Package] attachPeer', { peerId, hasWire: !!protocols.wire, hasSxrpc: !!protocols.sxrpc });
+        devlog('[Torrent] attachPeer', { peerId, hasWire: !!protocols.wire, hasSxrpc: !!protocols.sxrpc });
         
         const existing = this.peers.get(peerId) || {};
         const record = {
@@ -701,9 +818,11 @@ export class Package extends EventEmitter {
             pendingPieces: existing.pendingPieces || new Set()
         };
         this.peers.set(peerId, record);
-        if (this.client?.peerPackages instanceof Map) {
-            this.client.peerPackages.set(peerId, this);
+        if (this.client?.peerTorrents instanceof Map) {
+            this.client.peerTorrents.set(peerId, this);
         }
+        this.emit('peerAttached', peerId);
+        this.emit('peersChanged', this.numPeers);
 
         // Initialize latency estimate for new peer
         if (!this._peerLatency.has(peerId)) {
@@ -715,24 +834,24 @@ export class Package extends EventEmitter {
             // Kick the Wire handshake via DHT to initiate the protocol
             if (this.client?.dht?.startWireHandshake) {
                 const started = this.client.dht.startWireHandshake(peerId);
-                devlog('[Package] startWireHandshake', { peerId, started });
+                devlog('[Torrent] startWireHandshake', { peerId, started });
             }
         }
 
         if (record.wire) {
-            this._announcePackage(record);
+            this._announceTorrent(record);
             if (this.meta?.raw && !record.sentMetadata) {
-                devlog('[Package] sendMetadataData', { peerId, length: this.meta.raw.length });
+                devlog('[Torrent] sendMetadataData', { peerId, length: this.meta.raw.length });
                 record.wire.sendMetadataData(0, this.meta.raw.length, this.meta.raw);
                 record.sentMetadata = true;
             }
             if (!this.metadataReady && !record.requestedMetadata) {
-                devlog('[Package] sendMetadataRequest', { peerId });
+                devlog('[Torrent] sendMetadataRequest', { peerId });
                 record.wire.sendMetadataRequest(0);
                 record.requestedMetadata = true;
             }
             if (this.isSeeding()) {
-                devlog('[Package] sendUnchoke+Bitfield', { peerId });
+                devlog('[Torrent] sendUnchoke+Bitfield', { peerId });
                 record.wire.sendUnchoke();
                 record.wire.sendBitfield(this._bitfieldBytes());
             } else {
@@ -741,7 +860,7 @@ export class Package extends EventEmitter {
                     record.wire.sendBitfield(this._bitfieldBytes());
                 }
                 // Send interested and wait for unchoke
-                devlog('[Package] sendInterested', { peerId });
+                devlog('[Torrent] sendInterested', { peerId });
                 record.wire.sendInterested();
                 record.sentInterested = true;
                 
@@ -771,8 +890,8 @@ export class Package extends EventEmitter {
         this._peerLatency.delete(peerId);
         this._pendingBitfields.delete(peerId);
         
-        if (this.client?.peerPackages instanceof Map) {
-            this.client.peerPackages.delete(peerId);
+        if (this.client?.peerTorrents instanceof Map) {
+            this.client.peerTorrents.delete(peerId);
         }
         
         // Update rarity without this peer
@@ -780,31 +899,35 @@ export class Package extends EventEmitter {
         
         // Re-pump to redistribute requests to other peers
         this._pumpRequests();
+        this.emit('peerDetached', peerId);
+        this.emit('peersChanged', this.numPeers);
     }
 
-    _announcePackage(record) {
+    _announceTorrent(record) {
         if (!record?.wire || record.announced) return;
-        if (!this._eidBytes) {
-            this._eidBytes = fromHex(this.eid);
+        if (!this._info_hashBytes) {
+            this._info_hashBytes = fromHex(this.info_hash);
         }
-        record.wire.eid = this._eidBytes;
+        record.wire.info_hash = this._info_hashBytes;
         try {
             record.wire.sendFullIdExchange();
         } catch (err) {
-            devlog('[Package]', 'failed to announce package via fullId', err?.message);
+            devlog('[Torrent]', 'failed to announce torrent via fullId', err?.message);
         }
         record.announced = true;
     }
 
     handlePeerWireMessage(peerId, message = {}) {
         if (this.destroyed) return;
-        const peer = this.peers.get(peerId);
+        let peer = this.peers.get(peerId);
         if (!peer) return;
 
         if (message.fullInfoHash) {
-            const announcedEid = toHex(message.fullInfoHash);
-            if (announcedEid === this.eid && !peer.announced) {
+            const announcedinfo_hash = toHex(message.fullInfoHash);
+            if (announcedinfo_hash === this.info_hash && !peer.announced) {
                 this.attachPeer(peerId, this.client?.dht?.getPeerProtocols?.(peerId));
+                // Re-fetch the (possibly recreated) peer record after attach
+                peer = this.peers.get(peerId) || peer;
             }
         }
 
@@ -828,13 +951,16 @@ export class Package extends EventEmitter {
                     break;
                 case WIRE_MSG.UNCHOKE:
                     peer.choked = false;
-                    devlog('[Package] Peer unchoked:', peerId.slice(0, 8));
+                    devlog('[Torrent] Peer unchoked:', peerId.slice(0, 8));
                     this._pumpRequests();
                     break;
                 case WIRE_MSG.INTERESTED:
-                    if (this.isSeeding() && peer.wire) {
+                    // Unchoke if we can serve anything (seeding, or have any pieces)
+                    if ((this.isSeeding() || this.bitfield?.some(Boolean)) && peer.wire) {
                         peer.wire.sendUnchoke();
-                        peer.wire.sendBitfield(this._bitfieldBytes());
+                        if (this.metadataReady) {
+                            peer.wire.sendBitfield(this._bitfieldBytes());
+                        }
                     }
                     break;
                 case WIRE_MSG.NOT_INTERESTED:
@@ -871,12 +997,14 @@ export class Package extends EventEmitter {
         try {
             const normalized = normalizeToUint8Array(buffer);
             const parsed = bdecode(normalized);
+            const infoDigest = toHex(digestInfo(bencode(parsed.info)));
+            if (infoDigest !== this.info_hash) throw new Error('Metadata info_hash mismatch');
             this._applyMetadata({ raw: normalized, parsed });
             if (this.isDownloading()) {
                 this._pumpRequests();
             }
         } catch (err) {
-            devlog('[Package]', 'failed to parse metadata buffer', err?.message);
+            devlog('[Torrent]', 'failed to parse metadata buffer', err?.message);
         }
     }
 
@@ -923,6 +1051,7 @@ export class Package extends EventEmitter {
         
         // Update stats
         this.received += block.length;
+        this.emit('download', { peerId, index, begin, length: block.length });
         
         // Calculate latency if we tracked this request
         const request = this._inflightRequests.get(index);
@@ -970,7 +1099,7 @@ export class Package extends EventEmitter {
             }
             
             this._verifyAndStorePiece(index, state.buffer).catch(err => {
-                devlog('[Package]', 'piece verify failed', err?.message);
+                devlog('[Torrent]', 'piece verify failed', err?.message);
             });
         }
     }
@@ -997,7 +1126,7 @@ export class Package extends EventEmitter {
     async _verifyAndStorePiece(index, buffer) {
         const expected = this.pieceHashes[index];
         if (expected) {
-            const digest = sha256(buffer);
+            const digest = await sha256(buffer);
             if (!bufferEquals(digest, expected)) {
                 throw new Error(`Piece ${index} hash mismatch`);
             }
@@ -1046,7 +1175,7 @@ export class Package extends EventEmitter {
                 try {
                     peer.wire.sendBitfield(bitfieldBytes);
                 } catch (err) {
-                    devlog('[Package] Failed to send bitfield to peer', peer.peerId, err?.message);
+                    devlog('[Torrent] Failed to send bitfield to peer', peer.peerId, err?.message);
                 }
             }
         }
@@ -1121,10 +1250,14 @@ export class Package extends EventEmitter {
         
         const peerBitfield = this.peerAvailability.get(peerId);
         
-        // Check if peer has any pieces we need
+        // Check if peer has any *selected* piece we need
         // If we don't have their bitfield, assume they have everything (optimistic)
+        const allowed = this._allowedPieceSet();
         let interested = false;
-        if (!peerBitfield || peerBitfield.length === 0) {
+        if (allowed && allowed.size === 0) {
+            // Nothing selected - not interested in anything
+            interested = false;
+        } else if (!peerBitfield || peerBitfield.length === 0) {
             // No bitfield - assume peer might have what we need
             interested = !this.isComplete();
         } else {
@@ -1136,8 +1269,12 @@ export class Package extends EventEmitter {
             }
         }
         
-        if (interested && !peer.sentInterested) {
-            devlog('[Package] Sending INTERESTED to', peerId.slice(0, 8));
+        // Re-send INTERESTED whenever we're interested but still choked: the
+        // initial INTERESTED (sent in attachPeer, possibly before the peer's
+        // torrent existed) may have been dropped. INTERESTED is idempotent on
+        // the wire, so re-sending is safe and unblocks a stuck choke.
+        if (interested && (!peer.sentInterested || peer.choked)) {
+            devlog('[Torrent] Sending INTERESTED to', peerId.slice(0, 8), peer.sentInterested ? '(re-send, choked)' : '');
             peer.wire.sendInterested();
             peer.sentInterested = true;
         } else if (!interested && peer.sentInterested) {
@@ -1153,8 +1290,8 @@ export class Package extends EventEmitter {
         if (this._swarmInitialized || this.destroyed) return;
         this._swarmInitialized = true;
         
-        devlog('[Package] Initializing swarm download', { 
-            eid: this.eid, 
+        devlog('[Torrent] Initializing swarm download', { 
+            info_hash: this.info_hash, 
             totalPieces: this.totalPieces,
             peers: this.peers.size 
         });
@@ -1234,7 +1371,7 @@ export class Package extends EventEmitter {
                     pending: peer.pendingPieces?.size || 0
                 });
             }
-            devlog('[Package] Status:', {
+            devlog('[Torrent] Status:', {
                 inflight: this._inflightRequests.size,
                 missing,
                 done: this.done,
@@ -1243,7 +1380,7 @@ export class Package extends EventEmitter {
         }
         
         if (timedOut.length > 0) {
-            devlog('[Package] Request timeouts:', timedOut.length);
+            devlog('[Torrent] Request timeouts:', timedOut.length);
             
             for (const { index, peerId } of timedOut) {
                 // Remove from inflight tracking
@@ -1268,7 +1405,7 @@ export class Package extends EventEmitter {
         // If we have missing pieces but no inflight requests, try to pump again
         // This handles the case where all peers got choked or disconnected
         if (missing > 0 && this._inflightRequests.size === 0 && !this.done) {
-            devlog('[Package] No inflight requests but missing pieces - re-evaluating peers');
+            devlog('[Torrent] No inflight requests but missing pieces - re-evaluating peers');
             // Try to re-establish interest with all peers
             for (const peerId of this.peers.keys()) {
                 this._evaluateAndSignalInterest(peerId);
@@ -1313,7 +1450,7 @@ export class Package extends EventEmitter {
         
         // Clean up stale peers
         for (const peerId of peersToRemove) {
-            devlog('[Package] Removing stale peer (dc not open):', peerId.slice(0, 8));
+            devlog('[Torrent] Removing stale peer (dc not open):', peerId.slice(0, 8));
             this.detachPeer(peerId);
         }
         
@@ -1408,14 +1545,18 @@ export class Package extends EventEmitter {
     _checkEndgameMode() {
         if (this._endgameMode) return;
         
+        const allowed = this._allowedPieceSet();
+        if (allowed && allowed.size === 0) return;
+        
         let missingCount = 0;
         for (let i = 0; i < this.totalPieces; i++) {
+            if (allowed && !allowed.has(i)) continue;
             if (!this.bitfield[i]) missingCount++;
         }
         
         if (missingCount <= ENDGAME_THRESHOLD && missingCount > 0) {
             this._endgameMode = true;
-            devlog('[Package] Entering endgame mode with', missingCount, 'pieces remaining');
+            devlog('[Torrent] Entering endgame mode with', missingCount, 'pieces remaining');
         }
     }
 
@@ -1454,7 +1595,7 @@ export class Package extends EventEmitter {
                 if (!peer.wire) noWireCount++;
                 else if (peer.choked) chokedCount++;
             }
-            devlog('[Package] No eligible peers:', { total: totalPeers, choked: chokedCount, noWire: noWireCount });
+            devlog('[Torrent] No eligible peers:', { total: totalPeers, choked: chokedCount, noWire: noWireCount });
             
             // If we have peers but all are choked, keep trying to signal interest
             if (totalPeers > 0 && chokedCount > 0) {
@@ -1468,6 +1609,13 @@ export class Package extends EventEmitter {
         // Also track peers with unknown bitfields (for fallback)
         const unknownPeers = eligiblePeers.filter(p => !p.bitfield || p.bitfield.length === 0);
         const knownPeers = eligiblePeers.filter(p => p.bitfield && p.bitfield.length > 0);
+
+        // Per-file selection filtering: only request pieces within the allowed set
+        const allowed = this._allowedPieceSet();
+        if (allowed && allowed.size === 0) {
+            devlog('[Torrent] No files selected - nothing to request');
+            return;
+        }
         
         // Calculate how many requests we can make globally
         const currentInflight = this._inflightRequests.size;
@@ -1483,6 +1631,8 @@ export class Package extends EventEmitter {
             if (!this._endgameMode && this._inflightRequests.has(i)) continue;
             // Skip if we already have it in pieceStore
             if (this.pieceStore.has(i)) continue;
+            // Skip pieces outside the selected file set (per-file pause)
+            if (allowed && !allowed.has(i)) continue;
             
             missing.push(i);
         }
@@ -1523,7 +1673,7 @@ export class Package extends EventEmitter {
             try {
                 const dc = this.client?.dht?.peerSessions?.get(peer.peerId)?.dc;
                 if (dc && dc.bufferedAmount > DATACHANNEL_BUFFER_THRESHOLD) {
-                    devlog('[Package] Peer datachannel backpressure', peer.peerId.slice(0, 8), 'buffered:', dc.bufferedAmount);
+                    devlog('[Torrent] Peer datachannel backpressure', peer.peerId.slice(0, 8), 'buffered:', dc.bufferedAmount);
                     return false;
                 }
             } catch {}
@@ -1606,7 +1756,7 @@ export class Package extends EventEmitter {
         }
         
         if (requestsMade > 0) {
-            devlog('[Package] Made', requestsMade, 'piece requests, total inflight:', this._inflightRequests.size, 
+            devlog('[Torrent] Made', requestsMade, 'piece requests, total inflight:', this._inflightRequests.size, 
                    'peers:', eligiblePeers.length, 'missing:', missing.length);
         }
         
@@ -1652,10 +1802,10 @@ export class Package extends EventEmitter {
                 });
             }
             
-            //devlog('[Package] Requested piece', pieceIndex, 'from', peerId.slice(0, 8));
+            //devlog('[Torrent] Requested piece', pieceIndex, 'from', peerId.slice(0, 8));
             return true;
         } catch (err) {
-            devlog('[Package] Failed to request piece', pieceIndex, 'from', peerId.slice(0, 8), err?.message);
+            devlog('[Torrent] Failed to request piece', pieceIndex, 'from', peerId.slice(0, 8), err?.message);
             return false;
         }
     }
