@@ -2,9 +2,13 @@
 
 ZION is a frontend Nostr library. The `nostr` branch introduces a browser ES module for reading verified events and publishing through a signer. Its package-sharing design places Nostr identities and SHA-256 package IDs on the same 256-bit Chord ring.
 
-## Use the browser client
+## Independent client roadmap
 
-Install `nostr-tools@2` in the consuming app and import the module from this checkout with your bundler. Pass the URL of a relay your app uses.
+ZION aims to replace nostr-tools in frontend applications. The production library will own its Nostr APIs and use lower-level cryptographic primitives. The [coverage roadmap](docs/nostr-rpc.html#client-roadmap) defines the pinned compatibility baseline, proposed release gates and optional P2P capabilities.
+
+## Run the existing prototype
+
+The prototype still imports event verification and filter matching from nostr-tools. To run this revision, install `nostr-tools@2` in the consuming app and import the module from this checkout with your bundler. Pass the URL of a relay your app uses.
 
 ```js
 import { connect } from './client.mjs';
