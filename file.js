@@ -531,13 +531,6 @@ export class File extends EventEmitter {
         }
         if (typeof cb !== 'function') cb = () => {};
 
-        // Check MediaSource support
-        if (!window.MediaSource) {
-            const err = new Error('MediaSource API not supported in this browser');
-            cb(err);
-            return null;
-        }
-
         // Create and return the media stream
         const mediaStream = new MediaStream(this, elem, opts);
         

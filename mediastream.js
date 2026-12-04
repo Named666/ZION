@@ -356,7 +356,7 @@ export class MediaRenderer extends EventEmitter {
         });
 
         try {
-            this._elem.load();
+            this._elem.load?.();
             await metadataPromise;
             this._ready = true;
             this.emit('ready', this._elem);
@@ -450,7 +450,7 @@ export class MediaRenderer extends EventEmitter {
         });
         
         try {
-            this._elem.load();
+            this._elem.load?.();
             await metadataPromise;
             this._ready = true;
             this.emit('ready', this._elem);
@@ -538,7 +538,7 @@ export class MediaRenderer extends EventEmitter {
             
             this._blobURL = URL.createObjectURL(blob);
             this._elem.src = this._blobURL;
-            this._elem.load();
+            this._elem.load?.();
             
             this._ready = true;
             this.emit('ready', this._elem);
