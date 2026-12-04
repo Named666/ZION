@@ -1,0 +1,52 @@
+{
+  "name": "@named666/zion",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./tools": "./tools.js",
+    "./pure": "./pure.js",
+    "./filter": "./filter.js",
+    "./nip01": "./nips/01.js",
+    "./nip02": "./nips/02.js",
+    "./nip09": "./nips/09.js",
+    "./nip10": "./nips/10.js",
+    "./nip11": "./nips/11.js",
+    "./nip13": "./nips/13.js",
+    "./nip18": "./nips/18.js",
+    "./nip19": "./nips/19.js",
+    "./nip21": "./nips/21.js",
+    "./nip23": "./nips/23.js",
+    "./nip25": "./nips/25.js",
+    "./nip27": "./nips/27.js",
+    "./nip30": "./nips/30.js",
+    "./nip40": "./nips/40.js",
+    "./nip42": "./nips/42.js",
+    "./nip50": "./nips/50.js",
+    "./nip51": "./nips/51.js",
+    "./nip56": "./nips/56.js",
+    "./nip65": "./nips/65.js",
+    "./nip70": "./nips/70.js",
+    "./nip89": "./nips/89.js",
+    "./nip92": "./nips/92.js",
+    "./nip94": "./nips/94.js",
+    "./nips/*.js": "./nips/*.js",
+    "./*.js": "./*.js",
+    "./client.mjs": "./client.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.mjs"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.0.0",
+    "@noble/curves": "^2.0.0",
+    "@noble/hashes": "^2.0.0",
+    "@noble/secp256k1": "^3.0.0",
+    "@scure/base": "^2.0.0",
+    "@scure/bip39": "^2.0.0"
+  },
+  "devDependencies": {
+    "nostr-tools": "2.26.1"
+  }
+}
