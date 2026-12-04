@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A dependency-free browser lab for connecting to a public Nostr relay, reading events, and optionally publishing with a NIP-07 signer.">
+<title>ZION · Live relay lab</title>
+<style>
+:root{color-scheme:light;--paper:#f4f3ed;--ink:#182d31;--muted:#647477;--line:#d5ddd7;--pine:#14584f;--mint:#bfe3c6;--sun:#e9b45c;--white:#fffefa;--code:#e7ece6}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}a{color:var(--pine);text-underline-offset:.18em}.wrap{width:min(1080px,calc(100% - 36px));margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:20px 0;border-bottom:1px solid var(--line)}.brand{font-weight:800;letter-spacing:.08em;color:var(--ink);text-decoration:none}.top nav{display:flex;gap:16px;flex-wrap:wrap}.top nav a{text-decoration:none;color:var(--muted)}header.hero{padding:46px 0 28px}.eyebrow{color:var(--pine);font-weight:800;text-transform:uppercase;letter-spacing:.15em;font-size:.75rem}h1{font-size:clamp(2.6rem,7vw,5rem);line-height:.98;letter-spacing:-.065em;margin:.35em 0}h2{font-size:1.55rem;line-height:1.15;letter-spacing:-.035em;margin:0 0 10px}p{max-width:780px}.muted{color:var(--muted)}.lab{display:grid;grid-template-columns:minmax(280px,.72fr) minmax(0,1.28fr);gap:18px;align-items:start}.panel{background:var(--white);border:1px solid var(--line);border-radius:18px;padding:21px;box-shadow:0 8px 28px #182d3108}.controls{display:grid;gap:12px}label{font-weight:700;font-size:.9rem}input,textarea{display:block;width:100%;margin-top:5px;border:1px solid #b8c7c0;border-radius:9px;background:#fffefa;color:var(--ink);font:inherit;padding:10px 12px}textarea{min-height:88px;resize:vertical}button{border:0;border-radius:9px;background:var(--pine);color:white;font:700 .95rem/1.2 system-ui;padding:11px 14px;cursor:pointer}button.secondary{background:#e5eeea;color:var(--ink);border:1px solid var(--line)}button:disabled{opacity:.48;cursor:not-allowed}.actions{display:flex;gap:9px;flex-wrap:wrap}.status{padding:10px 12px;background:#e8efeb;border-radius:9px;color:#36544d;font-size:.9rem}.status[data-state="error"]{background:#fae8de;color:#713b2b}.status[data-state="live"]{background:#e3f3e6;color:#225d36}.subhead{display:flex;justify-content:space-between;align-items:baseline;gap:10px;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px}.count{font:700 .8rem ui-monospace,monospace;color:var(--pine)}.events{display:grid;gap:10px;max-height:600px;overflow:auto}.event{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff}.event-meta{display:flex;gap:8px;flex-wrap:wrap;color:var(--muted);font: .76rem ui-monospace,monospace}.event p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.55rem 0}.event a{font-size:.82rem}.empty{padding:28px 8px;color:var(--muted);text-align:center}.advanced{margin-top:18px}.advanced summary{cursor:pointer;font-weight:700}.frames{display:grid;gap:8px;max-height:240px;overflow:auto}.frame{padding:9px 10px;border-radius:8px;background:var(--ink);color:#eaf2e8;font:.76rem/1.5 ui-monospace,monospace;overflow-wrap:anywhere}.frame .dir{color:var(--mint)}.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:22px 0}.step{padding:15px;border-radius:12px;background:#e8efeb}.step b{display:block;color:var(--pine)}.note{margin:18px 0;padding:15px 18px;border-left:3px solid var(--sun);background:#fff9e9;border-radius:0 10px 10px 0}.footer{padding:24px 0 40px;border-top:1px solid var(--line);margin-top:40px;color:var(--muted);font-size:.88rem}
+@media(max-width:760px){.lab{grid-template-columns:1fr}.steps{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body><div class="wrap">
+<nav class="top"><a class="brand" href="index.html">ZION / FIELD GUIDE</a><nav aria-label="Documentation"><a href="index.html">Home</a><a href="walkthrough.html">Walkthrough</a><a href="nips.html">NIP modules</a><a href="protocol.html">Protocol</a></nav></nav>
+<header class="hero"><div class="eyebrow">Browser-only · NIP-01 · no SDK required</div><h1>Talk to a relay.<br>Watch the protocol.</h1><p class="muted">This lab uses the browser’s native WebSocket API. It sends a real <code>REQ</code>, renders events and marks <code>EOSE</code>. If a NIP-07 extension is installed, you can sign and publish a small test note and inspect the relay’s <code>OK</code> response.</p></header>
+<main>
+<div class="steps" aria-label="How the relay test works"><div class="step"><b>01 · Connect</b>Open one WebSocket to the selected relay.</div><div class="step"><b>02 · Subscribe</b>Request up to 10 recent kind-1 notes.</div><div class="step"><b>03 · Verify policy</b>Optionally sign with your browser extension and see whether the relay accepts the event.</div></div>
+<div class="lab"><section class="panel controls" aria-labelledby="connect-title"><h2 id="connect-title">Relay session</h2>
+<label for="relay">WebSocket relay URL<input id="relay" type="url" value="wss://relay.damus.io" spellcheck="false" autocomplete="url"></label>
+<div class="actions"><button id="connect">Connect &amp; subscribe</button><button id="disconnect" class="secondary" disabled>Disconnect</button></div>
+<div id="status" class="status" role="status" aria-live="polite" data-state="idle">Disconnected. Choose a relay and connect.</div>
+<hr style="border:0;border-top:1px solid var(--line);width:100%;margin:5px 0">
+<h2>Publish a signed test note</h2><p class="muted" style="margin:0">Uses <code>window.nostr.signEvent()</code>. The secret key stays with your signer. Relay write policies vary.</p>
+<label for="content">Note text<textarea id="content" maxlength="500" placeholder="A short test message…">Hello from the ZION vanilla JavaScript relay lab.</textarea></label>
+<button id="publish" class="secondary" disabled>Sign with NIP-07 and publish</button>
+<p id="signer" class="muted" style="font-size:.85rem;margin:0"></p>
+<details class="advanced"><summary>What is sent on the wire?</summary><p class="muted">The page sends a NIP-01 <code>REQ</code> with a kind-1 filter. Publishing sends <code>["EVENT", signedEvent]</code>. The relay answers with <code>["OK", eventId, accepted, message]</code>. If it sends an <code>AUTH</code> challenge and a NIP-07 signer is present, the page signs a NIP-42 auth event. Incoming event text is rendered as text, never as HTML.</p><p><a href="https://github.com/nostr-protocol/nips/blob/master/01.md">Official NIP-01</a> · <a href="https://github.com/nostr-protocol/nips/blob/master/07.md">Official NIP-07</a> · <a href="https://github.com/nostr-protocol/nips/blob/master/42.md">Official NIP-42</a> · <a href="https://unpkg.com/nostr-tools@2.26.1/lib/esm/relay.js">nostr-tools relay reference</a></p></details>
+</section>
+<section class="panel" aria-labelledby="feed-title"><div class="subhead"><div><h2 id="feed-title">Live kind-1 events</h2><span class="muted" id="feed-state">Waiting for a connection · relay JSON is not signature-verified here</span></div><span class="count" id="count">0 NOTES</span></div><div class="events" id="events"><div class="empty">Connect to a relay to load recent public notes.</div></div>
+<details class="advanced"><summary>Raw WebSocket frames <span class="count" id="frame-count">0</span></summary><div class="frames" id="frames" aria-live="polite"></div></details></section></div>
+<aside class="note"><strong>What a pass means:</strong> the browser and relay exchanged NIP-01 frames successfully. This dependency-free demo displays relay event JSON without checking event IDs or Schnorr signatures; use ZION’s verifier for trusted application data. A pass does not establish support for every NIP or guarantee that a write will be accepted. Relay uptime, write policy, rate limits and supported features vary. The relay URL is editable; the page never sends private keys to it.</aside>
+</main><footer class="footer">A small, inspectable compatibility exercise. Compare ZION’s relay behavior with <a href="https://github.com/nostr-protocol/nips/blob/master/01.md">NIP-01</a> and the independent <a href="https://github.com/nbd-wtf/nostr-tools">nostr-tools</a> implementation.</footer>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const hasNip07 = () => typeof window.nostr?.getPublicKey === 'function' && typeof window.nostr?.signEvent === 'function';
+  const relayInput = $('relay'), connectButton = $('connect'), disconnectButton = $('disconnect');
+  const publishButton = $('publish'), contentInput = $('content'), status = $('status');
+  const eventList = $('events'), frameList = $('frames');
+  let socket, subscriptionId, seen = new Set(), pendingAuth = new Set(), seenChallenges = new Set(), eventCount = 0, frameCount = 0;
+  const setStatus = (message, state = 'idle') => { status.textContent = message; status.dataset.state = state; };
+  const frame = (direction, value) => {
+    frameCount++; $('frame-count').textContent = `${frameCount} FRAMES`;
+    const row = document.createElement('div'); row.className = 'frame';
+    const label = document.createElement('span'); label.className = 'dir'; label.textContent = `${direction} `;
+    const payload = document.createElement('span'); payload.textContent = typeof value === 'string' ? value : JSON.stringify(value);
+    row.append(label, payload); frameList.prepend(row);
+    while (frameList.children.length > 30) frameList.lastElementChild.remove();
+  };
+  const send = message => { if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error('Relay socket is not open'); frame('→', message); socket.send(JSON.stringify(message)); };
+  const renderEvent = event => {
+    if (!event || event.kind !== 1 || typeof event.id !== 'string' || seen.has(event.id)) return;
+    seen.add(event.id); eventCount++; $('count').textContent = `${eventCount} NOTE${eventCount === 1 ? '' : 'S'}`;
+    const article = document.createElement('article'); article.className = 'event';
+    const meta = document.createElement('div'); meta.className = 'event-meta';
+    const date = new Date((event.created_at || 0) * 1000);
+    const author = document.createElement('span'); author.textContent = `${String(event.pubkey || '').slice(0, 12)}…`;
+    const time = document.createElement('time'); time.dateTime = Number.isFinite(date.getTime()) ? date.toISOString() : ''; time.textContent = Number.isFinite(date.getTime()) ? date.toLocaleString() : 'unknown time';
+    const body = document.createElement('p'); body.textContent = event.content || '';
+    const link = document.createElement('a'); link.href = `https://njump.me/${encodeURIComponent(event.id)}`; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open event ↗';
+    meta.append(author, time); article.append(meta, body, link); eventList.querySelector('.empty')?.remove(); eventList.prepend(article);
+    while (eventList.children.length > 30) eventList.lastElementChild.remove();
+  };
+  const setConnected = connected => {
+    connectButton.disabled = connected; disconnectButton.disabled = !connected;
+    publishButton.disabled = !connected || !hasNip07();
+  };
+  const close = () => {
+    if (socket && socket.readyState === WebSocket.OPEN && subscriptionId) {
+      try { send(['CLOSE', subscriptionId]); } catch {}
+    }
+    socket?.close(); socket = undefined; subscriptionId = undefined; setConnected(false);
+  };
+  connectButton.addEventListener('click', () => {
+    let url;
+    try { url = new URL(relayInput.value.trim()); if (url.protocol !== 'wss:') throw new Error('Use a wss:// URL; GitHub Pages cannot open insecure ws:// connections.'); }
+    catch (error) { setStatus(error.message || 'Enter a valid WebSocket URL.', 'error'); return; }
+    close(); seen = new Set(); pendingAuth.clear(); seenChallenges.clear(); eventCount = 0; $('count').textContent = '0 NOTES'; frameCount = 0; $('frame-count').textContent = '0 FRAMES';
+    eventList.replaceChildren(); const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Connecting…'; eventList.append(empty); frameList.replaceChildren();
+    $('feed-state').textContent = 'Opening WebSocket'; setStatus(`Connecting to ${url.href}`, 'idle');
+    try { socket = new WebSocket(url.href); } catch (error) { setStatus(`Could not open socket: ${error.message}`, 'error'); return; }
+    const activeSocket = socket; connectButton.disabled = true; disconnectButton.disabled = false;
+    activeSocket.addEventListener('open', () => {
+      if (socket !== activeSocket) return;
+      subscriptionId = `zion-lab-${crypto.randomUUID()}`; setConnected(true); $('feed-state').textContent = 'Subscription active · waiting for EOSE'; setStatus('WebSocket open. Requesting recent notes…', 'live');
+      send(['REQ', subscriptionId, { kinds: [1], limit: 10 }]);
+    });
+    activeSocket.addEventListener('message', message => {
+      if (socket !== activeSocket) return;
+      let data; try { data = JSON.parse(message.data); } catch { frame('← invalid JSON', message.data); return; }
+      frame('←', data); if (!Array.isArray(data)) return;
+      const [type, id, value, detail] = data;
+      if (type === 'EVENT' && id === subscriptionId) { renderEvent(value); $('feed-state').textContent = 'Live · historical and new events'; }
+      else if (type === 'EOSE' && id === subscriptionId) { eventList.querySelector('.empty')?.remove(); if (!eventList.children.length) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Relay returned no matching events.'; eventList.append(empty); } $('feed-state').textContent = 'EOSE received · live subscription remains open'; setStatus('Relay finished the stored results; new matching events can still arrive.', 'live'); }
+      else if (type === 'NOTICE') setStatus(`Relay notice: ${value}`, 'error');
+      else if (type === 'CLOSED' && id === subscriptionId) { $('feed-state').textContent = 'Relay closed the subscription'; setStatus(`Subscription closed: ${value}`, 'error'); }
+      else if (type === 'OK') {
+        if (pendingAuth.delete(id)) setStatus(value ? 'Relay accepted the NIP-42 authentication event.' : `Relay rejected authentication: ${detail || 'no reason supplied'}`, value ? 'live' : 'error');
+        else setStatus(value ? `Relay accepted ${String(id).slice(0, 16)}…` : `Relay rejected event: ${detail || 'no reason supplied'}`, value ? 'live' : 'error');
+      }
+      else if (type === 'AUTH') {
+        const challenge = id;
+        if (seenChallenges.has(challenge)) return;
+        seenChallenges.add(challenge);
+        if (!hasNip07()) { setStatus('Relay requested NIP-42 authentication. Connect a NIP-07 signer, then reconnect.', 'error'); return; }
+        const relayURL = relayInput.value.trim();
+        window.nostr.signEvent({ kind: 22242, created_at: Math.floor(Date.now()/1000), tags: [['relay', relayURL], ['challenge', challenge]], content: '' })
+          .then(authEvent => { if (socket !== activeSocket) return; if (!authEvent?.id || !authEvent?.sig) throw new Error('Signer returned an incomplete auth event'); pendingAuth.add(authEvent.id); send(['AUTH', authEvent]); setStatus('Signed the NIP-42 challenge. Waiting for relay OK…', 'idle'); })
+          .catch(error => { if (socket === activeSocket) setStatus(`NIP-42 authentication failed: ${error.message}`, 'error'); });
+      }
+    });
+    activeSocket.addEventListener('error', () => { if (socket === activeSocket) setStatus('WebSocket error. Check the URL, relay status, and browser console.', 'error'); });
+    activeSocket.addEventListener('close', event => { if (socket !== activeSocket) return; setConnected(false); $('feed-state').textContent = 'Connection closed'; setStatus(`Connection closed${event.reason ? `: ${event.reason}` : ''}.`, 'idle'); socket = undefined; });
+  });
+  disconnectButton.addEventListener('click', () => { close(); $('feed-state').textContent = 'Disconnected'; setStatus('Disconnected.', 'idle'); });
+  publishButton.addEventListener('click', async () => {
+    if (!hasNip07()) { setStatus('No complete NIP-07 signer is available on this page.', 'error'); return; }
+    publishButton.disabled = true; setStatus('Waiting for your signer…', 'idle');
+    try {
+      const template = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [], content: contentInput.value };
+      const signed = await window.nostr.signEvent(template);
+      if (!signed || !/^[0-9a-f]{64}$/i.test(signed.id || '') || !/^[0-9a-f]{64}$/i.test(signed.pubkey || '') || !/^[0-9a-f]{128}$/i.test(signed.sig || '')) throw new Error('Signer returned an event with malformed id, pubkey, or signature.');
+      send(['EVENT', signed]); setStatus(`Signed event sent (${signed.id.slice(0, 16)}…). Waiting for relay OK.`, 'idle');
+    } catch (error) { setStatus(`Publish failed: ${error.message}`, 'error'); }
+    finally { publishButton.disabled = !socket || socket.readyState !== WebSocket.OPEN || !hasNip07(); }
+  });
+  $('signer').textContent = hasNip07() ? 'NIP-07 signer detected. Signing requires your extension’s approval.' : 'No complete NIP-07 signer detected. Reading works without one; publishing needs a signer.';
+  window.addEventListener('beforeunload', close);
+})();
+</script></body></html>

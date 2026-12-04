@@ -1,10 +1,14 @@
 import { authTemplate } from './nips/42.js';
 import { schnorr } from '@noble/curves/secp256k1.js';
-export { nip19 } from './nips/19.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import * as nip04 from './nips/04.js';
+export { nip19 } from './nips/19.js';
 import { verifyEvent, serializeEvent, matchFilters } from './nostr-core.mjs';
 export { verifyEvent, serializeEvent, matchFilters };
-const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+export { matchFilter, mergeFilters, getFilterLimit } from './filter.js';
+export { parseReferences } from './references.js';
+const hex = bytesToHex;
 export function getEventHash(event) {
     return hex(sha256(new TextEncoder().encode(serializeEvent(event))));
 }
@@ -212,3 +216,19 @@ export function finalizeEvent(template, secretKey) {
     event.sig = hex(schnorr.sign(Uint8Array.from(event.id.match(/../g), v => parseInt(v, 16)), secretKey));
     return event;
 }
+
+export function compareEvents(a, b) {
+    if (a.created_at !== b.created_at) return b.created_at - a.created_at;
+    return a.id.localeCompare(b.id);
+}
+export function sortEvents(events) { return events.sort(compareEvents); }
+export function validateEvent(event) {
+    return !!event && typeof event === 'object' && typeof event.kind === 'number' &&
+        typeof event.content === 'string' && typeof event.created_at === 'number' &&
+        typeof event.pubkey === 'string' && /^[0-9a-f]{64}$/.test(event.pubkey) &&
+        Array.isArray(event.tags) && event.tags.every(tag => Array.isArray(tag) && tag.every(v => typeof v === 'string'));
+}
+export const verifiedSymbol = Symbol('verified');
+export const utils = Object.freeze({ bytesToHex });
+export const fj = Object.freeze({});
+export { nip04 };

@@ -11,48 +11,18 @@
     "./nip01": "./nips/01.js",
     "./nip02": "./nips/02.js",
     "./nip09": "./nips/09.js",
-    "./nip10": {
-      "types": "./vendor/nostr-tools/types/nip10.d.ts",
-      "import": "./nips/10.js"
-    },
-    "./nip11": {
-      "types": "./vendor/nostr-tools/types/nip11.d.ts",
-      "import": "./nips/11.js"
-    },
-    "./nip13": {
-      "types": "./vendor/nostr-tools/types/nip13.d.ts",
-      "import": "./nips/13.js"
-    },
-    "./nip18": {
-      "types": "./vendor/nostr-tools/types/nip18.d.ts",
-      "import": "./nips/18.js"
-    },
-    "./nip19": {
-      "types": "./vendor/nostr-tools/types/nip19.d.ts",
-      "import": "./nips/19.js"
-    },
-    "./nip21": {
-      "types": "./vendor/nostr-tools/types/nip21.d.ts",
-      "import": "./nips/21.js"
-    },
+    "./nip10": "./nips/10.js",
+    "./nip11": "./nips/11.js",
+    "./nip13": "./nips/13.js",
+    "./nip18": "./nips/18.js",
+    "./nip19": "./nips/19.js",
+    "./nip21": "./nips/21.js",
     "./nip23": "./nips/23.js",
-    "./nip25": {
-      "types": "./vendor/nostr-tools/types/nip25.d.ts",
-      "import": "./nips/25.js"
-    },
-    "./nip27": {
-      "types": "./vendor/nostr-tools/types/nip27.d.ts",
-      "import": "./nips/27.js"
-    },
-    "./nip30": {
-      "types": "./vendor/nostr-tools/types/nip30.d.ts",
-      "import": "./nips/30.js"
-    },
+    "./nip25": "./nips/25.js",
+    "./nip27": "./nips/27.js",
+    "./nip30": "./nips/30.js",
     "./nip40": "./nips/40.js",
-    "./nip42": {
-      "types": "./vendor/nostr-tools/types/nip42.d.ts",
-      "import": "./nips/42.js"
-    },
+    "./nip42": "./nips/42.js",
     "./nip50": "./nips/50.js",
     "./nip51": "./nips/51.js",
     "./nip56": "./nips/56.js",
@@ -60,101 +30,34 @@
     "./nip70": "./nips/70.js",
     "./nip89": "./nips/89.js",
     "./nip92": "./nips/92.js",
-    "./nip94": {
-      "types": "./vendor/nostr-tools/types/nip94.d.ts",
-      "import": "./nips/94.js"
-    },
+    "./nip94": "./nips/94.js",
     "./nips/*.js": "./nips/*.js",
     "./*.js": "./*.js",
     "./client.mjs": "./client.mjs",
-    "./nip04": {
-      "types": "./vendor/nostr-tools/types/nip04.d.ts",
-      "import": "./nips/04.js"
-    },
-    "./nip05": {
-      "types": "./vendor/nostr-tools/types/nip05.d.ts",
-      "import": "./nips/05.js"
-    },
-    "./nip06": {
-      "types": "./vendor/nostr-tools/types/nip06.d.ts",
-      "import": "./nips/06.js"
-    },
-    "./nip07": {
-      "types": "./vendor/nostr-tools/types/nip07.d.ts",
-      "import": "./nips/07.js"
-    },
-    "./nip17": {
-      "types": "./vendor/nostr-tools/types/nip17.d.ts",
-      "import": "./nips/17.js"
-    },
-    "./nip22": {
-      "types": "./vendor/nostr-tools/types/nip22.d.ts",
-      "import": "./nips/22.js"
-    },
-    "./nip28": {
-      "types": "./vendor/nostr-tools/types/nip28.d.ts",
-      "import": "./nips/28.js"
-    },
-    "./nip29": {
-      "types": "./vendor/nostr-tools/types/nip29.d.ts",
-      "import": "./nips/29.js"
-    },
-    "./nip39": {
-      "types": "./vendor/nostr-tools/types/nip39.d.ts",
-      "import": "./nips/39.js"
-    },
-    "./nip44": {
-      "types": "./vendor/nostr-tools/types/nip44.d.ts",
-      "import": "./nips/44.js"
-    },
-    "./nip45": {
-      "types": "./vendor/nostr-tools/types/nip45.d.ts",
-      "import": "./nips/45.js"
-    },
-    "./nip46": {
-      "types": "./vendor/nostr-tools/types/nip46.d.ts",
-      "import": "./nips/46.js"
-    },
-    "./nip49": {
-      "types": "./vendor/nostr-tools/types/nip49.d.ts",
-      "import": "./nips/49.js"
-    },
-    "./nip54": {
-      "types": "./vendor/nostr-tools/types/nip54.d.ts",
-      "import": "./nips/54.js"
-    },
-    "./nip57": {
-      "types": "./vendor/nostr-tools/types/nip57.d.ts",
-      "import": "./nips/57.js"
-    },
-    "./nip59": {
-      "types": "./vendor/nostr-tools/types/nip59.d.ts",
-      "import": "./nips/59.js"
-    },
-    "./nip58": {
-      "types": "./vendor/nostr-tools/types/nip58.d.ts",
-      "import": "./nips/58.js"
-    },
-    "./nip75": {
-      "types": "./vendor/nostr-tools/types/nip75.d.ts",
-      "import": "./nips/75.js"
-    },
-    "./nip98": {
-      "types": "./vendor/nostr-tools/types/nip98.d.ts",
-      "import": "./nips/98.js"
-    },
-    "./nipad": {
-      "types": "./vendor/nostr-tools/types/nipad.d.ts",
-      "import": "./nips/ad.js"
-    },
-    "./nip99": {
-      "types": "./vendor/nostr-tools/types/nip99.d.ts",
-      "import": "./nips/99.js"
-    },
-    "./nipb7": {
-      "types": "./vendor/nostr-tools/types/nipb7.d.ts",
-      "import": "./nips/b7.js"
-    }
+    "./nip04": "./nips/04.js",
+    "./nip06": "./nips/06.js",
+    "./nip07": "./nips/07.js",
+    "./nip17": "./nips/17.js",
+    "./nip22": "./nips/22.js",
+    "./nip28": "./nips/28.js",
+    "./nip29": "./nips/29.js",
+    "./nip39": "./nips/39.js",
+    "./nip44": "./nips/44.js",
+    "./nip45": "./nips/45.js",
+    "./nip46": "./nips/46.js",
+    "./nip49": "./nips/49.js",
+    "./nip54": "./nips/54.js",
+    "./nip57": "./nips/57.js",
+    "./nip59": "./nips/59.js",
+    "./nip58": "./nips/58.js",
+    "./nip75": "./nips/75.js",
+    "./nip77": "./nips/77.js",
+    "./nip47": "./nips/47.js",
+    "./references": "./references.js",
+    "./nip98": "./nips/98.js",
+    "./nipad": "./nips/ad.js",
+    "./nip99": "./nips/99.js",
+    "./nipb7": "./nips/b7.js"
   },
   "scripts": {
     "test": "node --test tests/*.mjs"
@@ -165,10 +68,7 @@
     "@noble/hashes": "2.0.1",
     "@noble/secp256k1": "^3.0.0",
     "@scure/base": "2.0.0",
-    "@scure/bip39": "2.0.1",
-    "@scure/bip32": "2.0.1"
-  },
-  "devDependencies": {
-    "nostr-tools": "2.26.1"
+    "@scure/bip32": "2.0.1",
+    "@scure/bip39": "2.0.1"
   }
 }

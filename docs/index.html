@@ -13,7 +13,7 @@
 </head>
 <body>
 <div class="wrap">
-<header class="top"><a class="brand" href="index.html" aria-label="ZION docs home"><svg viewBox="0 0 80 80" role="img" aria-label="A mountain made of code"><path d="M8 66 30 27l9 15 10-25 23 49Z" fill="#bfe3c6" stroke="#e9b45c" stroke-width="2"/><path d="M21 52h12m-8 0-4 5 4 5m15-10H28m22-10h12m-8 0-4 5 4 5m15-10H55m-27 29h28" fill="none" stroke="#182d31" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="m39 42 10-25 7 19-8-5-7 7" fill="#f4f3ed"/></svg><span>ZION <span style="font-weight:500;color:#647477">/ field guide</span></span></a><nav><a href="walkthrough.html">Developer walkthrough</a><a href="nips.html">NIP modules</a><a href="architecture.html">Architecture</a><a href="protocol.html">Protocol</a><a href="nostr-rpc.html">RPC design note</a></nav></header>
+<header class="top"><a class="brand" href="index.html" aria-label="ZION docs home"><svg viewBox="0 0 80 80" role="img" aria-label="A mountain made of code"><path d="M8 66 30 27l9 15 10-25 23 49Z" fill="#bfe3c6" stroke="#e9b45c" stroke-width="2"/><path d="M21 52h12m-8 0-4 5 4 5m15-10H28m22-10h12m-8 0-4 5 4 5m15-10H55m-27 29h28" fill="none" stroke="#182d31" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="m39 42 10-25 7 19-8-5-7 7" fill="#f4f3ed"/></svg><span>ZION <span style="font-weight:500;color:#647477">/ field guide</span></span></a><nav><a href="walkthrough.html">Developer walkthrough</a><a href="relay-lab.html">Live relay lab</a><a href="nips.html">NIP modules</a><a href="architecture.html">Architecture</a><a href="protocol.html">Protocol</a></nav></header>
 <main>
 <section class="hero">
 <div><div class="eyebrow">Zero-trust Identity On Nostr · branch field notes</div><h1>Trust the key.<span>Check the bytes.</span></h1><p>ZION pairs Nostr relay rendezvous with direct browser-to-browser transfer. A signed identity helps peers find one another; WebRTC carries the swarm; SHA-256 piece checks help a receiver reject bytes that do not match the torrent metadata.</p><div class="pillrow"><span class="pill">Nostr events</span><span class="pill">WebRTC data channels</span><span class="pill">32-byte content IDs</span><span class="pill">Browser-first</span></div></div>
@@ -22,6 +22,7 @@
 <div class="rule"></div>
 <section class="section"><div class="kicker">Start here</div><h2>A map for builders</h2><p class="intro">These pages describe the code on the <code>nostr</code> branch as it stands, with proposed protocol work labeled as proposal. The useful mental model is small: Nostr helps make the introduction, WebRTC opens the path, and the torrent layer moves and checks pieces.</p>
 <div class="grid">
+<article class="card"><span class="num">00 / TRY IT</span><h3>Live relay lab</h3><p>Connect with native WebSocket JavaScript, read public notes, inspect NIP-01 frames, and optionally publish through a NIP-07 signer.</p><a href="relay-lab.html">Open the interactive lab →</a></article>
 <article class="card"><span class="num">01 / SYSTEM</span><h3>Architecture</h3><p>Trace the public modules and the route from a file or magnet to verified data.</p><a href="architecture.html">Read the architecture →</a></article>
 <article class="card"><span class="num">02 / WIRE</span><h3>Events &amp; transport</h3><p>See what is published to relays, what crosses the direct link, and which IDs mean what.</p><a href="protocol.html">Read the protocol guide →</a></article>
 <article class="card"><span class="num">03 / DESIGN</span><h3>RPC design note</h3><p>The existing long-form document includes proposed client and RPC direction. It is design context, not a promise that every described feature ships today.</p><a href="nostr-rpc.html">Open the design note →</a></article>
@@ -31,13 +32,16 @@
 </section>
 <section class="section"><div class="kicker">Read the branch honestly</div><h2>Prototype today, broader library tomorrow</h2><div class="status"><div><b>Implemented surface</b><span>Browser torrent/DHT path, Nostr relay utilities, signed signaling, WebRTC peer sessions, piece exchange and browser file streaming helpers.</span></div><div><b>Unified client</b><span>NostrDHT accepts a relay URL or list and exposes subscribe, publish, seed and add.</span></div><div><b>Design direction</b><span>The RPC document describes a proposed profile. It does not describe the current signaling kinds or guarantee broad NIP coverage.</span></div></div>
 <div class="note"><strong>Reading note.</strong> “Zero-trust” is the project’s design aspiration. A valid signature binds an event to a key and piece hashes check bytes against metadata; neither fact alone authenticates every peer action, encrypts signaling, or makes the relay layer private. See the protocol page for the current boundary.</div></section>
-<section class="section"><div class="kicker">First transfer</div><h2>Three lines to get oriented</h2><div class="split"><div><p>Use a browser signer for identity and publication, then seed or add a content ID through the DHT wrapper. The sample follows the repository README’s API shape.</p><p>Use <code>await dht.remove(torrent)</code> when a transfer should stop and its announcement should be retracted. <code>destroy()</code> closes local resources and attempts cleanup without waiting for those relay deletions.</p></div><pre class="code"><span class="comment">// Browser app; adapt the relay URL and file input.</span>
+<section class="section"><div class="kicker">First transfer</div><h2>Seed a file</h2><div class="split"><div><p>Use a browser signer for identity and publication, then seed or add a content ID through the DHT wrapper. A NIP-07 extension supplies the signer; the file comes from a user-selected file input.</p><p>Use <code>await client.remove(torrent)</code> when a transfer should stop and its announcement should be retracted. <code>client.close()</code> closes local resources and starts best-effort cleanup.</p></div><pre class="code"><span class="comment">// Browser app; get file from an &lt;input type="file"&gt;.</span>
 import { NostrDHT } from '../index.js';
 
-const dht = NostrDHT('wss://relay.example');
+const client = NostrDHT('wss://relay.example', { signer: window.nostr });
+const fileInput = document.querySelector('input[type="file"]');
+const file = fileInput.files?.[0];
+if (!file) throw new Error('Choose a file first');
 
-const torrent = await dht.seed([file]);
+const torrent = await client.seed([file]);
 // Share torrent.magnet with another user.</pre></div></section>
 </main>
-<footer class="foot">ZION · Zero-trust Identity On Nostr <nav><a href="architecture.html">Architecture</a><a href="protocol.html">Protocol guide</a><a href="nostr-rpc.html">RPC design note</a><a href="https://github.com/Named666/ZION/tree/nostr">Source branch</a></nav><p>Field guide for the <code>nostr</code> branch, reviewed against commit <code>fe113ac</code> (3 December 2026).</p></footer>
+<footer class="foot">ZION · Zero-trust Identity On Nostr <nav><a href="architecture.html">Architecture</a><a href="protocol.html">Protocol guide</a><a href="nostr-rpc.html">RPC design note</a><a href="https://github.com/Named666/ZION/tree/nostr">Source branch</a></nav><p>Field guide for the current <code>nostr</code> branch. Source links identify the files behind each behavior.</p></footer>
 </div></body></html>

@@ -16,4 +16,18 @@ export function reaction(target, content = '+', relay = '') {
     return { kind: 7, content, tags, created_at: Math.floor(Date.now() / 1000) };
 }
 
-export * from "../vendor/nostr-tools/nip25.js";
+import { finalizeEvent } from '../tools.js';
+
+export function finishReactionEvent(template, reacted, secretKey) {
+    if (!reacted || !/^[0-9a-f]{64}$/.test(reacted.id) || !/^[0-9a-f]{64}$/.test(reacted.pubkey)) throw new TypeError('Invalid reaction target');
+    const inherited = (reacted.tags || []).filter(tag => tag.length >= 2 && ['e', 'p'].includes(tag[0])).map(tag => [...tag]);
+    return finalizeEvent({ ...template, kind: 7, created_at: template.created_at ?? Math.floor(Date.now() / 1000),
+        tags: [...(template.tags || []), ...inherited, ['e', reacted.id], ['p', reacted.pubkey]], content: template.content ?? '+' }, secretKey);
+}
+
+export function getReactedEventPointer(event) {
+    if (event?.kind !== 7 || !Array.isArray(event.tags)) return undefined;
+    const e = [...event.tags].reverse().find(tag => tag[0] === 'e' && tag[1]);
+    const p = [...event.tags].reverse().find(tag => tag[0] === 'p' && tag[1]);
+    return e && p ? { id: e[1], relays: [e[2], p[2]].filter(value => value !== undefined), author: p[1] } : undefined;
+}

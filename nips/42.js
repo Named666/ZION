@@ -6,4 +6,8 @@ export function authTemplate(relay, challenge) {
     };
 }
 
-export * from "../vendor/nostr-tools/nip42.js";
+export function makeAuthEvent(relayURL, challenge) {
+    if (typeof relayURL !== 'string' || !/^wss?:\/\//i.test(relayURL)) throw new TypeError('Expected relay WebSocket URL');
+    if (typeof challenge !== 'string' || !challenge.length) throw new TypeError('Expected relay challenge');
+    return authTemplate(relayURL, challenge);
+}

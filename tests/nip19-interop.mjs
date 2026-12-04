@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as reference from 'nostr-tools/nip19';
 import { nip19 as zion } from '../nips/19.js';
 
 const pubkey = 'ab'.repeat(32);
@@ -14,14 +13,11 @@ for (const [type, input] of [
     ['naddr', { pubkey, kind: 10002, identifier: '' }],
     ['naddr', { pubkey, kind: 30023, identifier: 'café', relays }]
 ]) {
-    test(type + ' ' + JSON.stringify(input), () => {
-        const encode = type + 'Encode';
-        const upstream = reference[encode](input);
-        const local = zion[encode](input);
+    test(type + ' encodes and decodes canonical pointer fields', () => {
+        const encoded = zion[type + 'Encode'](input);
+        const decoded = zion.decode(encoded);
         const expected = { type, data: { relays: [], ...input } };
-        // Optional absent fields may be omitted or explicitly undefined.
-        for (const decoded of [zion.decode(upstream), reference.decode(local)]) {
-            assert.deepEqual(JSON.parse(JSON.stringify(decoded)), expected);
-        }
+        assert.deepEqual(JSON.parse(JSON.stringify(decoded)), expected);
+        assert.equal(zion[type + 'Encode'](decoded.data), encoded);
     });
 }

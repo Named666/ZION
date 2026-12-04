@@ -2,8 +2,9 @@ import { bech32 } from '@scure/base';
 
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 function encode(prefix, value) {
-    if (!/^[a-f0-9]{64}$/i.test(value)) throw new Error('Expected a 32-byte hex key');
-    const bytes = Uint8Array.from(value.match(/../g), v => parseInt(v, 16));
+    const bytes = value instanceof Uint8Array ? value : typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value)
+        ? Uint8Array.from(value.match(/../g), v => parseInt(v, 16)) : null;
+    if (!bytes || bytes.length !== 32) throw new Error('Expected a 32-byte identifier');
     return bech32.encode(prefix, bech32.toWords(bytes));
 }
 
@@ -102,4 +103,26 @@ export const nip19 = {
     }
 };
 
-export * from "../vendor/nostr-tools/nip19.js";
+export const BECH32_REGEX = /[\x21-\x7E]{1,83}1[023456789acdefghjklmnpqrstuvwxyz]{6,}/;
+export const Bech32MaxSize = 5000;
+export const NostrTypeGuard = Object.freeze({
+    isNProfile: value => typeof value === 'string' && value.startsWith('nprofile1'),
+    isNEvent: value => typeof value === 'string' && value.startsWith('nevent1'),
+    isNAddr: value => typeof value === 'string' && value.startsWith('naddr1'),
+    isNSec: value => typeof value === 'string' && value.startsWith('nsec1'),
+    isNPub: value => typeof value === 'string' && value.startsWith('npub1'),
+    isNote: value => typeof value === 'string' && value.startsWith('note1'),
+    isNcryptsec: value => typeof value === 'string' && value.startsWith('ncryptsec1')
+});
+export const decode = nip19.decode;
+export const npubEncode = nip19.npubEncode;
+export const nsecEncode = nip19.nsecEncode;
+export const noteEncode = nip19.noteEncode;
+export function encodeBytes(prefix, bytes) {
+    if (typeof prefix !== 'string' || !(bytes instanceof Uint8Array)) throw new TypeError('Expected bech32 prefix and bytes');
+    return bech32.encode(prefix, bech32.toWords(bytes), Bech32MaxSize);
+}
+export function decodeNostrURI(value) {
+    try { return nip19.decode(typeof value === 'string' && value.startsWith('nostr:') ? value.slice(6) : value); }
+    catch { return { type: 'invalid', data: null }; }
+}

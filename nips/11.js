@@ -18,4 +18,4 @@ export async function fetchRelayInformation(relayURL, { signal, fetch: request =
     return document;
 }
 
-export * from "../vendor/nostr-tools/nip11.js";
+export const fetch = fetchRelayInformation;

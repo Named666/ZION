@@ -1,3 +1,8 @@
 export function isProtected(event) {
-    return event.tags.some(tag => tag[0] === '-');
+    return Array.isArray(event?.tags) && event.tags.some(tag => Array.isArray(tag) && tag[0] === '-');
+}
+
+// NIP-70 marks events that relays must not republish via clients.
+export function canRepublish(event) {
+    return !isProtected(event);
 }
