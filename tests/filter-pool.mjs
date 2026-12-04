@@ -7,13 +7,16 @@ import { SimplePool } from '../tools.js';
 test('filter helpers agree with nostr-tools for full keys, prefixes and tags', () => {
     const event = { id: 'a'.repeat(64), pubkey: 'b'.repeat(64), kind: 1, created_at: 1, tags: [['t', 'zion']] };
     for (const filter of [{ ids: [event.id] }, { ids: ['a'] }, { authors: ['b'] },
-        { authors: [event.pubkey], '#t': ['zion'] }, { kinds: [] }, { since: 1, until: 1 }]) {
+        { authors: [event.pubkey], '#t': ['zion'] }, { kinds: [] }, { since: 1, until: 1 },
+        { since: 0 }, { until: 0 }, { limit: 0 }, { '#t': [] }]) {
         assert.equal(filters.matchFilter(filter, event), upstream.matchFilter(filter, event));
         assert.equal(filters.matchFilters([filter], event), upstream.matchFilters([filter], event));
         assert.equal(filters.getFilterLimit(filter), upstream.getFilterLimit(filter));
     }
     assert.deepEqual(filters.mergeFilters({ kinds: [1] }, { kinds: [2] }), { kinds: [1, 2] });
-    assert.equal(filters.matchFilter({ until: 0 }, event), false);
+    assert.equal(filters.matchFilter({ until: 0 }, event), true);
+    assert.equal(filters.matchFilter({ since: 0 }, event), true);
+    assert.equal(filters.matchFilter({ limit: 0 }, event), true);
 });
 
 test('partial relay failure preserves live feed and reports ordered terminal reasons', async () => {
@@ -51,10 +54,57 @@ test('get returns latest event across relays and releases subscription', async (
         return () => { stopped = true; };
     };
     const filter = { kinds: [1] };
-    assert.equal((await client.get(filter)).id, 'a');
+    const latest = await client.get(filter);
+    assert.equal(latest.event.id, 'a');
+    assert.equal(latest.complete, true);
     assert.equal(filter.limit, undefined);
     assert.equal(stopped, true);
     assert.equal(client.pendingQueries.size, 0);
     client.subscribe = () => () => {};
-    assert.equal(await client.get(filter, { maxWait: 1 }), null);
+    const timedOut = await client.get(filter, { maxWait: 1 });
+    assert.equal(timedOut.event, null);
+    assert.equal(timedOut.timedOut, true);
+});
+
+test('querySync distinguishes timeout, relay closure and abort from empty EOSE', async () => {
+    const { NostrDHT } = await import('../index.js');
+    const client = Object.create(NostrDHT.prototype);
+    client.pendingQueries = new Set();
+    client.subscribe = (filters, handlers) => {
+        queueMicrotask(() => handlers.onEose());
+        return () => {};
+    };
+    assert.deepEqual(await client.querySync({ kinds: [1] }), {
+        events: [], complete: true, timedOut: false, relayErrors: []
+    });
+    client.subscribe = (filters, handlers) => {
+        queueMicrotask(() => handlers.onClose('relay unavailable'));
+        return () => {};
+    };
+    const closed = await client.querySync({ kinds: [1] });
+    assert.equal(closed.complete, false);
+    assert.deepEqual(closed.relayErrors, ['relay unavailable']);
+    client.subscribe = () => () => {};
+    const timeout = await client.querySync({ kinds: [1] }, { maxWait: 1 });
+    assert.equal(timeout.timedOut, true);
+    const controller = new AbortController();
+    const aborted = client.querySync({ kinds: [1] }, { signal: controller.signal });
+    controller.abort(new Error('cancelled'));
+    await assert.rejects(aborted, /cancelled/);
+});
+
+test('countMany returns one completeness-bearing result per filter', async () => {
+    const { NostrDHT } = await import('../index.js');
+    const client = Object.create(NostrDHT.prototype);
+    client.pendingQueries = new Set();
+    client.subscribe = (filters, handlers) => {
+        queueMicrotask(() => {
+            handlers.onEvent({ id: 'a' });
+            handlers.onEose();
+        });
+        return () => {};
+    };
+    const results = await client.countMany([{ kinds: [1] }, { kinds: [7] }]);
+    assert.deepEqual(results.map(result => result.count), [1, 1]);
+    assert.ok(results.every(result => result.complete));
 });
