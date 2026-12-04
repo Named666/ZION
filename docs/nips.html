@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NIP modules · ZION</title>
+<style>body{margin:3rem auto;padding:0 1rem;max-width:52rem;background:#f4f3ed;color:#182d31;font:17px/1.6 system-ui}h1,h2{line-height:1.15}a{color:#14584f}td,th{text-align:left;padding:.65rem;border-bottom:1px solid #bccdc4}pre{background:#182d31;color:#eaf2e8;padding:1rem;overflow:auto}table{border-collapse:collapse}</style>
+<main><a href="index.html">← ZION field guide</a><h1>NIP modules</h1>
+<p>Import an operation directly from its numbered module. A feed can verify a note, decode a shared identity, locate an author’s relays and publish a reaction without starting WebRTC.</p>
+<table><tr><th>Module and specification</th><th>Available operations</th></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/01.md">NIP-01</a><br><code>nips/01.js</code></td><td>serializeEvent, verifyEvent and matchFilters reuse ZION’s existing event core.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/19.md">NIP-19</a><br><code>nips/19.js</code></td><td>nip19 encodes and decodes npub, note and nsec. The existing tools.js export uses the same implementation.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/25.md">NIP-25</a><br><code>nips/25.js</code></td><td>reaction builds an unsigned kind 7 event for a native target, including its address when applicable.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/65.md">NIP-65</a><br><code>nips/65.js</code></td><td>readRelayList extracts read and write WebSocket relay URLs from kind 10002. Unmarked entries appear in both lists.</td></tr>
+</table><h2>React from a feed</h2><p>In application code at the repository root, use a connected client with a signer. Pass a verified note delivered by its subscription. The optional relay hint tells other clients where you saw the note.</p>
+<pre>import { reaction } from './nips/25.js';
+
+const signed = await client.publish(reaction(note, '+', relayURL));</pre>
+<h2>Find an author’s posts</h2><p>Select the latest verified kind 10002 event from the intended author. Subscribe to their write relays for authored posts. Use their read relays to deliver mentions. The helper parses metadata locally and leaves connection policy to the app.</p>
+<pre>import { readRelayList } from './nips/65.js';
+
+const { write } = readRelayList(relayListEvent);
+const sub = pool.subscribeMany(write, [{ authors: [author] }], handlers);
+// When the view closes
+sub.close();</pre>
+<h2>Adding a module</h2><p>Use one numbered ES module per NIP. Export named operations and reuse the core for verification. Builders return unsigned templates for the caller’s signer. Document each supported operation here alongside its upstream specification.</p>
+<h2>Next milestones</h2><ol><li>Run independent compatibility fixtures for these four module surfaces.</li><li>Extend NIP-19 with nprofile, nevent and naddr using upstream TLV vectors.</li><li>Add NIP-11 relay information and NIP-42 challenge handling, then exercise authentication against an independent relay.</li></ol></main></html>

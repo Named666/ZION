@@ -1,5 +1,5 @@
 import { schnorr } from '@noble/curves/secp256k1.js';
-import { bech32 } from '@scure/base';
+export { nip19 } from './nips/19.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { verifyEvent, serializeEvent, matchFilters } from './nostr-core.mjs';
 export { verifyEvent, serializeEvent, matchFilters };
@@ -7,23 +7,6 @@ const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).joi
 export function getEventHash(event) {
     return hex(sha256(new TextEncoder().encode(serializeEvent(event))));
 }
-function encode(prefix, value) {
-    if (!/^[a-f0-9]{64}$/i.test(value)) throw new Error('Expected a 32-byte hex key');
-    const bytes = Uint8Array.from(value.match(/../g), v => parseInt(v, 16));
-    return bech32.encode(prefix, bech32.toWords(bytes));
-}
-export const nip19 = {
-    npubEncode: value => encode('npub', value),
-    nsecEncode: value => encode('nsec', value),
-    noteEncode: value => encode('note', value),
-    decode(value) {
-        const { prefix, words } = bech32.decode(value, 5000);
-        if (!['npub', 'nsec', 'note'].includes(prefix)) throw new Error('Unsupported NIP-19 type');
-        const bytes = Uint8Array.from(bech32.fromWords(words));
-        if (bytes.length !== 32) throw new Error('Expected a 32-byte identifier');
-        return { type: prefix, data: prefix === 'nsec' ? bytes : hex(bytes) };
-    }
-};
 export const kinds = Object.freeze({
     Metadata: 0, ShortTextNote: 1, RecommendRelay: 2, Contacts: 3,
     EncryptedDirectMessage: 4, EventDeletion: 5, Repost: 6, Reaction: 7,
