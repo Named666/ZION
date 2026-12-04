@@ -72,40 +72,61 @@ class NostrClient extends DHT {
         return stop;
     }
 
-    async querySync(filter, { maxWait = 10000 } = {}) {
+    async querySync(filter, { maxWait = 10000, signal } = {}) {
         if (this._destroyed) throw new Error('Client closed');
         if (!Number.isSafeInteger(maxWait) || maxWait < 0 || maxWait > 2147483647) {
             throw new RangeError('maxWait must be a nonnegative timeout in milliseconds');
         }
+        if (signal?.aborted) throw signal.reason || new DOMException('Query aborted', 'AbortError');
         const events = [];
         return new Promise((resolve, reject) => {
             let stop;
-            const finish = () => {
+            let settled = false;
+            const cleanup = () => {
                 clearTimeout(timer);
+                signal?.removeEventListener('abort', onAbort);
                 this.pendingQueries.delete(finish);
                 stop?.();
-                resolve(events);
             };
-            const timer = setTimeout(finish, maxWait);
+            const finish = (isComplete, error) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                if (error) reject(error);
+                else resolve({ events, complete: isComplete, timedOut: !isComplete && !signal?.aborted,
+                    relayErrors: relayErrors.slice() });
+            };
+            const relayErrors = [];
+            const onAbort = () => finish(false, signal.reason || new DOMException('Query aborted', 'AbortError'));
+            const timer = setTimeout(() => finish(false), maxWait);
             this.pendingQueries.add(finish);
+            signal?.addEventListener('abort', onAbort, { once: true });
             try {
                 stop = this.subscribe([filter], {
                     onEvent: event => events.push(event),
-                    onEose: finish,
-                    onClose: finish
+                    onEose: () => finish(true),
+                    onClose: reason => {
+                        if (reason) relayErrors.push(reason);
+                        finish(false);
+                    }
                 });
             } catch (error) {
-                clearTimeout(timer);
-                this.pendingQueries.delete(finish);
-                reject(error);
+                finish(false, error);
             }
         });
     }
 
     async get(filter, options) {
-        const events = await this.querySync({ ...filter, limit: 1 }, options);
-        events.sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
-        return events[0] ?? null;
+        const result = await this.querySync({ ...filter, limit: 1 }, options);
+        result.events.sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
+        return { event: result.events[0] ?? null, ...result };
+    }
+
+    async countMany(filters, { signal, maxWait = 10000 } = {}) {
+        const queries = filters.map(filter => this.querySync(filter, { signal, maxWait }));
+        const results = await Promise.all(queries);
+        return results.map((result, index) => ({ filter: filters[index], count: result.events.length,
+            complete: result.complete, timedOut: result.timedOut, relayErrors: result.relayErrors }));
     }
 
     async publish(template) {
