@@ -8,3 +8,5 @@ export function repost(note, relay) {
         content: isProtected(note) ? '' : JSON.stringify(note)
     };
 }
+
+export * from "../vendor/nostr-tools/nip18.js";

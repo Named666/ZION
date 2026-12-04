@@ -1,5 +1,7 @@
 // NIP-11 relay information document, fetched independently of the socket.
-export async function fetchRelayInformation(relayURL, { signal, fetch: request = globalThis.fetch } = {}) {
+let suppliedFetch;
+export function useFetchImplementation(request) { suppliedFetch = request; }
+export async function fetchRelayInformation(relayURL, { signal, fetch: request = suppliedFetch ?? globalThis.fetch } = {}) {
     const url = new URL(relayURL);
     const protocols = { 'ws:': 'http:', 'wss:': 'https:', 'http:': 'http:', 'https:': 'https:' };
     if (!Object.hasOwn(protocols, url.protocol)) throw new TypeError('Expected a relay URL');
@@ -15,3 +17,5 @@ export async function fetchRelayInformation(relayURL, { signal, fetch: request =
     }
     return document;
 }
+
+export * from "../vendor/nostr-tools/nip11.js";

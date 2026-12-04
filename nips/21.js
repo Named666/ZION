@@ -6,3 +6,5 @@ export function parseURI(uri) {
     if (result.type === 'nsec') throw new Error('Secret keys cannot be shared as nostr URIs');
     return result;
 }
+
+export * from "../vendor/nostr-tools/nip21.js";

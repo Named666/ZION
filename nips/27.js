@@ -8,3 +8,5 @@ export function* references(text) {
         yield { uri: match[0], start: match.index, end: match.index + match[0].length, pointer };
     }
 }
+
+export * from "../vendor/nostr-tools/nip27.js";

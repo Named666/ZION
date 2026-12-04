@@ -5,3 +5,5 @@ export function threadReferences(note) {
     const parent = marked ? refs.find(tag => tag[3] === 'reply') ?? root : refs.at(-1);
     return { root: root?.[1], parent: parent?.[1] };
 }
+
+export * from "../vendor/nostr-tools/nip10.js";

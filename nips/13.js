@@ -3,3 +3,5 @@ export function getPow(id) {
     const index = id.search(/[1-9a-f]/);
     return index < 0 ? 256 : index * 4 + Math.clz32(parseInt(id[index], 16)) - 28;
 }
+
+export * from "../vendor/nostr-tools/nip13.js";

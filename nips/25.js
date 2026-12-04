@@ -15,3 +15,5 @@ export function reaction(target, content = '+', relay = '') {
     }
     return { kind: 7, content, tags, created_at: Math.floor(Date.now() / 1000) };
 }
+
+export * from "../vendor/nostr-tools/nip25.js";

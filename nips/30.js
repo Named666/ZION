@@ -9,3 +9,5 @@ export function emojiMap(event) {
     }
     return images;
 }
+
+export * from "../vendor/nostr-tools/nip30.js";

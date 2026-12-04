@@ -5,3 +5,5 @@ export function authTemplate(relay, challenge) {
         tags: [['relay', relay], ['challenge', challenge]]
     };
 }
+
+export * from "../vendor/nostr-tools/nip42.js";

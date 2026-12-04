@@ -6,3 +6,5 @@ export function fileMetadata({ url, mimeType, sha256, description = '' }) {
     return { kind: 1063, created_at: Math.floor(Date.now() / 1000), content: description,
         tags: [['url', url], ['m', mimeType.toLowerCase()], ['x', sha256]] };
 }
+
+export * from "../vendor/nostr-tools/nip94.js";

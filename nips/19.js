@@ -101,3 +101,5 @@ export const nip19 = {
         return { type: prefix, data: prefix === 'nsec' ? bytes : hex(bytes) };
     }
 };
+
+export * from "../vendor/nostr-tools/nip19.js";
