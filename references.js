@@ -1,4 +1,4 @@
-// NIP-27 references and NIP-19 pointers, following nostr-tools public behavior.
+// NIP-27 references and NIP-19 pointers.
 import { nip19 } from './nips/19.js';
 
 const mentionRegex = /\bnostr:((note|npub|naddr|nevent|nprofile)1\w+)\b|#\[(\d+)\]/g;

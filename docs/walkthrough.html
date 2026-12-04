@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Build with ZION · Developer walkthrough</title>
 <style>*{box-sizing:border-box}body{margin:auto;max-width:53rem;padding:1.2rem;color:#17332e;background:#faf9f3;font:1rem/1.65 system-ui}nav{display:flex;gap:1.2rem;flex-wrap:wrap}a{color:#116356}header,section{padding:1.6rem 0;border-bottom:1px solid #ccd9cf}h1,h2{line-height:1.1}h1{font:clamp(2.8rem,8vw,4.8rem)/1 Georgia,serif;max-width:14ch}pre{padding:1rem;border-radius:.65rem;background:#17332e;color:#e1f3e5;overflow:auto;font-size:.88rem}aside{border-left:3px solid #bc8734;padding-left:1rem}dt{font-weight:bold}dd{margin:0 0 .8rem}</style>
-<nav><a href="index.html">ZION field guide</a><a href="nips.html">Module reference</a><a href="relay-lab.html">Live relay lab</a><a href="protocol.html">Wire protocol</a></nav>
+<nav><a href="index.html">ZION field guide</a><a href="api.html">API reference</a><a href="nips.html">NIP modules</a><a href="relay-lab.html">Live relay lab</a><a href="protocol.html">Wire protocol</a></nav>
 <header><h1>From a relay feed to a shared file</h1><p>Build a browser client that reads notes, publishes through a signer, and hands another browser a magnet for a file. You can finish the feed before installing a signer. For the transfer, use two browsers with distinct signer identities and a common relay that accepts ZION’s discovery and signaling events.</p>
-<nav><a href="#setup">Install</a><a href="#read">Read</a><a href="#write">Publish</a><a href="#share">Share a note</a><a href="#files">Transfer a file</a></nav></header>
+<nav><a href="#setup">Install</a><a href="#read">Read</a><a href="#write">Publish</a><a href="#share">Share a note</a><a href="#modules">NIP features</a><a href="#files">Transfer a file</a><a href="#serve">Stream locally</a></nav></header>
 <main><section id="setup"><h2>Install the branch in your app</h2><p>Run this in a browser application that bundles ES modules. The package is available from the repository. Substitute a reachable WebSocket relay URL in the next example.</p><pre><code>npm install github:Named666/ZION#nostr</code></pre><p>The JavaScript snippets through “Share a note” belong in the same application module. Use the browser console for the first pass so you can see when an event arrives or a relay rejects a write.</p></section>
 <section id="read"><h2>Read a live feed</h2><pre><code>import { NostrDHT, nip19 } from '@named666/zion';
 import { reaction } from '@named666/zion/nip25';
@@ -14,8 +14,9 @@ const stopFeed = client.subscribe([{ kinds: [1], limit: 20 }], {
     onEvent(note) { console.log(note.pubkey, note.content); },
     onEose() { console.log('Initial relay results finished'); },
     onClose(reason) { console.log('Subscription closed:', reason); }
-});</code></pre><p>The subscription checks signatures and matches incoming notes against your filter. EOSE marks the end of stored results on this relay. Leave the subscription open to receive new notes. Pass an array of relay URLs to use the pool, which deduplicates deliveries by event ID.</p></section>
-<section><h2>Read a snapshot</h2><pre><code>const notes = await client.querySync({ kinds: [1], limit: 20 });
+});</code></pre><p>The subscription checks signatures and matches incoming notes against your filter. EOSE marks the end of stored results on this relay. Leave the subscription open to receive new notes. Pass an array of relay URLs to use the pool, which deduplicates deliveries by event ID. Reading does not require a signer; add one only when the app needs to publish or announce peer content.</p><pre><code>const multiRelay = NostrDHT(['wss://relay.one', 'wss://relay.two']);
+const stop = multiRelay.subscribe([{ kinds: [1], limit: 20 }], { onEvent: renderNote });</code></pre><p>The relay list is an application choice. A subscription fans out to the configured relays, deduplicates event IDs, and reports when the relays finish or close.</p></section>
+<section id="snapshot"><h2>Read a snapshot</h2><pre><code>const notes = await client.querySync({ kinds: [1], limit: 20 });
 const latest = await client.get({ kinds: [1], authors: [pubkey] }, { maxWait: 5000 });</code></pre>
 <p>Use the author’s full 64-character hex key. The limit applies per relay. A snapshot reports whether all relays completed replay; timeout, relay closure and abort remain distinct from a complete empty result. Pass an <code>AbortSignal</code> to cancel. <code>get</code> returns the newest match together with completion metadata.</p>
 <p>For a pooled live feed, EOSE means every subscribed relay finished replay. A failed relay does not interrupt the remaining feeds. After all relays close, the close callback receives reasons in relay order.</p></section>
@@ -31,12 +32,24 @@ console.log('Accepted event:', note.id);</code></pre><p>A resolved promise means
 });
 console.log('Share this URI:', 'nostr:' + pointer);
 await client.publish(reaction(note, '+', relayURL));</code></pre><p>The pointer carries a relay hint so a recipient knows where to request the original event. The reaction is a separately signed kind 7 event. To observe it, subscribe with <code>{ kinds: [7], '#e': [note.id] }</code>. When your feed view unmounts, call <code>stopFeed()</code>.</p></section>
+<section id="modules"><h2>Use a NIP helper with the client</h2><p>Keep the protocol helper separate from transport: parse the source event, build a template, then ask the configured client signer to publish it.</p><pre><code>import { searchFilter } from '@named666/zion/nip50';
+import { reaction } from '@named666/zion/nip25';
+import { nip19 } from '@named666/zion/nip19';
+
+const stopSearch = client.subscribe([searchFilter('browser p2p', { kinds: [1], limit: 20 })], {
+  onEvent: renderNote
+});
+const liked = await client.publish(reaction(note, '+', relayURL));
+const link = 'nostr:' + nip19.neventEncode({
+  id: liked.id, author: liked.pubkey, kind: liked.kind, relays: [relayURL]
+});</code></pre><p>Search matching and result ranking are relay features; inspect relay information and capabilities before depending on them. For encryption, zaps, wallet requests, groups, and every exported operation, use the <a href="nips.html">NIP module guide</a>. It distinguishes unsigned templates from helpers that return an already-signed event.</p><h3>Inspect relay support with NIP-11</h3><pre><code>const relayInfo = await client.getRelayInformation(relayURL, { signal });
+console.log(relayInfo.supported_nips ?? [], relayInfo.limitation ?? {});</code></pre><p>This HTTP metadata request is independent of the WebSocket connection. Relays can omit fields, and published capabilities can be incomplete.</p></section>
 <section id="files"><h2>Send a file between two browsers</h2><p><strong>Sender.</strong> Start with a small text file so you can recognize the received bytes. Keep this tab open while the receiver downloads.</p><pre><code>const file = new File(['Hello from ZION!'], 'hello.txt', {
     type: 'text/plain'
 });
 const seed = await client.seed([file]);
 console.log('Send this magnet to the receiver:', seed.magnet);</code></pre>
-<p><strong>Receiver.</strong> Initialize a client with the setup above in the second browser. Pass the sender’s magnet to this function. Adding a magnet starts discovery. Metadata can arrive later, and a file read may wait for pieces.</p><pre><code>async function receiveText(magnet) {
+<p><strong>Receiver.</strong> Initialize a client with the same relay and a signer in the second browser. Pass the sender’s magnet to this function. Adding a magnet starts discovery. Metadata can arrive later, and a file read may wait for verified pieces.</p><pre><code>async function receiveText(magnet) {
     const torrent = await client.add(magnet);
     if (!torrent.metadataReady) {
         await new Promise(resolve =&gt; torrent.once('metadata', resolve));
@@ -45,5 +58,17 @@ console.log('Send this magnet to the receiver:', seed.magnet);</code></pre>
     console.log(await blob.text()); // Hello from ZION!
     return torrent;
 }</code></pre><p>To stop seeding, the sender calls <code>await client.remove(seed)</code>. Each browser calls <code>client.close()</code> when finished. A deletion request retracts the sender’s advertisement. Copies already downloaded by other peers remain available to those peers.</p>
-<aside><strong>If the receiver waits for metadata</strong>, check that the sender tab is open, the identities differ, both clients use the same relay, and their networks allow WebRTC connectivity. A successful note publication exercises the relay path. File transfer also requires an available provider and a working peer channel.</aside></section>
-<section><h2>What has been exercised</h2><p>The automated suite covers event signing and verification, NIP-19 pointers, NIP-06, NIP-29, NIP-49, NIP-59, Blossom auth templates, filters and pool behavior. It does not exercise every NIP operation. The examples above follow the branch implementation. A live two-browser run of this walkthrough remains unverified.</p><a href="relay-lab.html">Try a live relay with vanilla JavaScript →</a> · <a href="nips.html">Explore the module reference →</a></section></main></html>
+<p>Listen to the torrent lifecycle while the transfer progresses:</p><pre><code>torrent.on('metadata', () => console.log(torrent.files.map(file => file.name)));
+torrent.on('download', block => updateProgress(block));
+torrent.on('verified', index => console.log('verified piece', index));
+torrent.on('done', () => console.log('selected files are complete'));</code></pre><aside><strong>If the receiver waits for metadata</strong>, check that the sender tab is open, the identities differ, both clients use the same relay, and their networks allow WebRTC connectivity. A successful note publication exercises the relay path. File transfer also requires an available provider and a working peer channel.</aside></section>
+<section id="serve"><h2>Serve a download to browser media</h2><p>For media and other range-readable files, register ZION's service-worker bridge and attach the torrent. Deploy the worker at a same-origin path your browser permits; the default URL helper points to the package worker asset and may need bundler configuration.</p><pre><code>import { createBrowserServer, getDefaultServiceWorkerURL, registerSW } from '@named666/zion';
+
+await registerSW(getDefaultServiceWorkerURL());
+const localServer = createBrowserServer({ pathname: '/info_hash' });
+localServer.attachTorrent(torrent);
+const videoFile = torrent.files.find(file => file.name.endsWith('.mp4'));
+video.src = `/info_hash/${torrent.info_hash}/${encodeURIComponent(videoFile.name)}`;
+// Stop serving this torrent:
+localServer.detachTorrent(torrent);</code></pre><p>The local response supports HEAD and byte-range requests through the file iterator. It serves bytes obtained from peers as they become available; it does not publish file bytes to the relay.</p></section>
+<section><h2>What has been exercised</h2><p>The module reference lists implemented operations and official NIP links. The checked-in regression suite covers selected event, pointer, derivation, encryption, group, Blossom, filter, and relay-pool paths; it does not exercise every operation. A live two-browser transfer depends on available peers, relay policy, and network paths.</p><a href="relay-lab.html">Try a live relay with vanilla JavaScript →</a> · <a href="nips.html">Explore the NIP modules →</a> · <a href="api.html">Open the complete API reference →</a></section></main></html>
