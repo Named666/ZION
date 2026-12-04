@@ -1,6 +1,5 @@
 // routingTable.js
 import { toBuffer } from './utils.js';
-import { CURVE } from '@noble/secp256k1';
 
 export class RoutingTable {
     constructor() {
@@ -10,7 +9,7 @@ export class RoutingTable {
             group3: new Map()  // ≥72ms or unknown (slow/remote)
         };
         // Curve order for chord distance calculations
-        this.curveOrder = CURVE ? CURVE.n : 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+        this.curveOrder = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
     }
 
     /**

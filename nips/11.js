@@ -1,0 +1,17 @@
+// NIP-11 relay information document, fetched independently of the socket.
+export async function fetchRelayInformation(relayURL, { signal, fetch: request = globalThis.fetch } = {}) {
+    const url = new URL(relayURL);
+    const protocols = { 'ws:': 'http:', 'wss:': 'https:', 'http:': 'http:', 'https:': 'https:' };
+    if (!Object.hasOwn(protocols, url.protocol)) throw new TypeError('Expected a relay URL');
+    url.protocol = protocols[url.protocol];
+    const response = await request(url.href, {
+        headers: { Accept: 'application/nostr+json' },
+        signal
+    });
+    if (!response.ok) throw new Error('Relay information request failed (HTTP ' + response.status + ')');
+    const document = await response.json();
+    if (!document || typeof document !== 'object' || Array.isArray(document)) {
+        throw new TypeError('Expected a relay information document');
+    }
+    return document;
+}

@@ -1,4 +1,5 @@
 // Public ZION torrent and Nostr entry point.
+import { fetchRelayInformation } from './nips/11.js';
 import { DHT } from './dht.js';
 export { Torrent } from './torrent.js';
 export { DHT } from './dht.js';
@@ -29,6 +30,10 @@ class NostrClient extends DHT {
         const key = typeof input === 'string' && !relayInput ? input : options.npub;
         super(key || '', options);
         this.feedSubscriptions = new Set();
+    }
+
+    getRelayInformation(url = this.relays[0], options) {
+        return fetchRelayInformation(url, options);
     }
 
     subscribe(filters, { onEvent, onEose, onClose } = {}) {
