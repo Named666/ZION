@@ -15,7 +15,20 @@
 <tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/21.md">NIP-21</a></td><td>parseURI(uri) decodes a public NIP-19 identifier in a nostr: link.</td></tr>
 <tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/42.md">NIP-42</a></td><td>client.authenticate(url) signs the current challenge for one configured relay and waits for its OK. Call after an authentication challenge arrives. Retry the restricted operation after acceptance.</td></tr><tr><td>NIP-27</td><td>references(text) yields decoded public mentions and their offsets.</td></tr>
 <tr><td>NIP-30</td><td>emojiMap(event) maps custom shortcodes to image URLs.</td></tr>
-<tr><td>NIP-94</td><td>fileMetadata({ url, mimeType, sha256, description }) builds a kind 1063 publication. Supply the digest of the file bytes.</td></tr></table>
+<tr><td>NIP-94</td><td>fileMetadata({ url, mimeType, sha256, description }) builds a kind 1063 publication. Supply the digest of the file bytes.</td></tr><tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/09.md">NIP-09</a></td><td><code>createDeletionRequest</code> · Build a kind 5 request by event ID or address using the existing signing template.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/13.md">NIP-13</a></td><td><code>getPow</code> · Count leading zero bits in a verified event ID.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/23.md">NIP-23</a></td><td><code>article</code> · Build a Markdown article with a stable identifier.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/40.md">NIP-40</a></td><td><code>isExpired</code> · Check expiration against Unix time in seconds.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/50.md">NIP-50</a></td><td><code>searchFilter</code> · Combine a relay search expression with ordinary subscription filters.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/51.md">NIP-51</a></td><td><code>appendPublicItem</code> · Append a public list item while preserving encrypted private content and existing tags.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/56.md">NIP-56</a></td><td><code>report</code> · Build a profile or note report.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/70.md">NIP-70</a></td><td><code>isProtected</code> · Detect the protected-event marker before embedding a repost.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/89.md">NIP-89</a></td><td><code>handlerFilter</code> · Discover application handlers for an event kind.</td></tr>
+<tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/92.md">NIP-92</a></td><td><code>mediaAttachments</code> · Read inline metadata while preserving repeated fields and spaces in captions.</td></tr></table><h2>Search relay content</h2><pre>import { searchFilter } from './nips/50.js';
+
+const stop = client.subscribe([searchFilter('nostr', { kinds: [1], limit: 20 })], {
+    onEvent: renderNote
+});</pre><p>Relays implement search and ranking. Check supported_nips for 50 before querying. For list updates, start with the latest verified list and supply a newer createdAt when signing a replacement in the same second.</p>
 <h2>Inspect a relay before subscribing</h2>
 <pre>const client = NostrDHT(relayURL);
 const info = await client.getRelayInformation();
