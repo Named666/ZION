@@ -9,7 +9,13 @@
 <tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/19.md">NIP-19</a><br><code>nips/19.js</code></td><td>nip19 encodes and decodes npub, note, nsec, nprofile, nevent and naddr. The existing tools.js export uses the same implementation.</td></tr>
 <tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/25.md">NIP-25</a><br><code>nips/25.js</code></td><td>reaction builds an unsigned kind 7 event for a native target, including its address when applicable.</td></tr>
 <tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/65.md">NIP-65</a><br><code>nips/65.js</code></td><td>readRelayList extracts read and write WebSocket relay URLs from kind 10002. Unmarked entries appear in both lists.</td></tr>
-</table><h2>Share an event</h2><pre>import { nip19 } from './nips/19.js';
+</table><h2>Connect once</h2><pre>import { NostrDHT } from './index.js';
+
+const client = NostrDHT(relayURL); // or [relayA, relayB]
+const stop = client.subscribe([{ kinds: [1], limit: 20 }], { onEvent: renderNote });
+// On unmount:
+stop();
+client.close();</pre><h2>Share an event</h2><pre>import { nip19 } from './nips/19.js';
 
 const link = nip19.neventEncode({
     id: note.id, author: note.pubkey, kind: note.kind, relays: [relayURL]

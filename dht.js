@@ -155,6 +155,22 @@ export class DHT extends EventEmitter {
         }
     }
 
+    async _ensureIdentity() {
+        if (this.npub) return;
+        if (!this.signer?.getPublicKey) throw new Error('A Nostr signer is required');
+        this._identityPromise ??= Promise.resolve().then(async () => {
+            const key = await this.signer.getPublicKey();
+            if (this._destroyed) throw new Error('Client closed');
+            if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) throw new Error('Invalid signer public key');
+            this.npub = this.wrtc.npub = key;
+            if (this.opts.autoSubscribe !== false && await this._ensureRelayReady() && !this._destroyed) {
+                this.subscribeSignaling();
+                this._subscribeOwnAnnouncements();
+            }
+        }).finally(() => { this._identityPromise = null; });
+        await this._identityPromise;
+    }
+
     async _ensureRelayReady() {
         if (this.pool || (this.relay && this.relay.status === 1)) return true;
         if (this._relayReadyPromise) {
@@ -355,6 +371,7 @@ export class DHT extends EventEmitter {
      * @returns {Promise<boolean>}
      */
     async connectPeer(peerPubkey, topic = '') {
+        await this._ensureIdentity();
         const peerHex = this._normalizePubkeyHex(peerPubkey);
         if (!peerHex || peerHex === this._getPubkeyHex()) {
             devlog('[DHT] connectPeer: skipped (empty or self):', peerPubkey);
@@ -518,6 +535,7 @@ export class DHT extends EventEmitter {
      * @returns {Promise<Torrent>} The created Torrent instance
      */
     async add(magnetUri, opts = {}) {
+        await this._ensureIdentity();
         let info_hash = magnetUri;
         let magnet = null;
 
@@ -588,6 +606,7 @@ export class DHT extends EventEmitter {
      * @returns {Promise<Torrent>} The created and seeding Torrent instance
      */
     async seed(inputFiles, opts = {}) {
+        await this._ensureIdentity();
         const files = Array.isArray(inputFiles)
             ? inputFiles
             : (typeof FileList !== 'undefined' && inputFiles instanceof FileList) || (inputFiles && typeof inputFiles[Symbol.iterator] === 'function')
@@ -1678,7 +1697,7 @@ export class DHT extends EventEmitter {
         return key;
     }
 
-    async _signAndPublish(eventTemplate) {
+    async _signAndPublish(eventTemplate, propagate = false) {
         try {
             await this._ensureRelayReady();
 
@@ -1718,6 +1737,7 @@ export class DHT extends EventEmitter {
             }
             return signedEvent;
         } catch (err) {
+            if (propagate) throw err;
             console.error('[DHT] Failed to sign or publish event:', err);
             return null;
         }

@@ -21,36 +21,67 @@ export {
   createCandidate, createAnnouncement, createDeletionRequest,
   decodeSDP, encodeSDP
 } from './signaling.js';
-/**
- * NostrDHT is a thin ergonomic wrapper around DHT that accepts either a
- * pubkey string or an options object as its first argument. All torrent
- * lifecycle methods (add / seed / remove) are inherited from DHT — do NOT
- * re-implement them here or the base-class behavior (discover-only for
- * downloaders, announce-on-seed only) will silently drift out of sync.
- * In particular, an add() override that calls this.announce() makes
- * DOWNLOADERS publish kind-30600 "I have this content" adverts, which
- * then go stale on abrupt session end and cause erroneous dials.
- */
-export class NostrDHT extends DHT {
-  constructor(npubOrOpts, opts = {}) {
-    let npub = '';
-    let options = {};
-    if (typeof npubOrOpts === 'string') {
-      npub = npubOrOpts;
-      options = opts || {};
-    } else if (typeof npubOrOpts === 'object' && npubOrOpts !== null) {
-      options = npubOrOpts;
-      npub = options.npub || '';
+class NostrClient extends DHT {
+    constructor(input, options = {}) {
+        const relayInput = Array.isArray(input) || (typeof input === 'string' && /^wss?:\/\//i.test(input));
+        if (relayInput) options = { ...options, relays: input };
+        else if (input && typeof input === 'object') options = input;
+        const key = typeof input === 'string' && !relayInput ? input : options.npub;
+        super(key || '', options);
+        this.feedSubscriptions = new Set();
     }
-    super(npub, options);
-    this.peerTorrents = new Map(); // peerId => Torrent
 
-    // Note: wireMessage / connection routing (wire RTT probes + torrent fanout)
-    // is already wired in the DHT base class — do not re-register here, or
-    // every message would be handled twice.
-  }
+    subscribe(filters, { onEvent, onEose, onClose } = {}) {
+        if (this._destroyed) throw new Error('Client closed');
+        let active = true;
+        let sub;
+        const stop = () => {
+            active = false;
+            this.feedSubscriptions.delete(stop);
+            sub?.close();
+        };
+        this.feedSubscriptions.add(stop);
+        const handlers = {
+            onevent: onEvent, oneose: onEose,
+            onclose: reason => {
+                this.feedSubscriptions.delete(stop);
+                if (active) onClose?.(reason);
+                active = false;
+            }
+        };
+        this._ensureRelayReady().then(ready => {
+            if (!active) return;
+            if (!ready) throw new Error('Relay unavailable');
+            sub = this.pool ? this.pool.subscribeMany(this.relays, filters, handlers)
+                            : this.relay.subscribe(filters, handlers);
+        }).catch(error => handlers.onclose(error.message));
+        return stop;
+    }
+
+    async publish(template) {
+        if (this._destroyed) throw new Error('Client closed');
+        await this._ensureIdentity();
+        return this._signAndPublish(template, true);
+    }
+
+    destroy() {
+        for (const stop of this.feedSubscriptions) stop();
+        super.destroy();
+        if (!this.opts.pool) this.pool?.close();
+        if (typeof (this.opts.relays ?? this.opts.relay ?? '') === 'string' ||
+            !this.opts.relay && !this.opts.relays || Array.isArray(this.opts.relays) && typeof this.opts.relays[0] === 'string') {
+            this._relayReadyPromise?.then(() => this.relay?.close()).catch(() => {});
+        }
+    }
+
+    close() { this.destroy(); }
 }
-export class ZION extends DHT {}
+
+export function NostrDHT(input, options) {
+    return new NostrClient(input, options);
+}
+NostrDHT.prototype = NostrClient.prototype;
+export class ZION extends NostrClient {}
 
 export { createBrowserServer, registerSW } from './browserServer.js';
 export { deriveSharedKey, encryptWithSharedKey, decryptWithSharedKey } from './encryption.js';
