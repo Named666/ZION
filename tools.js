@@ -1,3 +1,4 @@
+import { authTemplate } from './nips/42.js';
 import { schnorr } from '@noble/curves/secp256k1.js';
 export { nip19 } from './nips/19.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -55,6 +56,7 @@ export class Relay {
             socket.onclose = () => {
                 clearTimeout(timer);
                 this.connected = false;
+                this.challenge = undefined;
                 this.status = 3;
                 reject(new Error('Relay closed'));
                 for (const finish of [...this.pending.values()]) finish(false, 'Relay closed');
@@ -70,6 +72,10 @@ export class Relay {
         try { frame = JSON.parse(data); } catch { return; }
         if (!Array.isArray(frame)) return;
         const [type, id, value, reason] = frame;
+        if (type === 'AUTH' && typeof id === 'string') {
+            this.challenge = id;
+            return;
+        }
         if (type === 'OK') {
             if (typeof value === 'boolean') this.pending.get(id)?.(value, reason);
             return;
@@ -99,7 +105,25 @@ export class Relay {
         catch (error) { sub.close(error.message); throw error; }
         return sub;
     }
-    publish(event, { timeout = 10000 } = {}) {
+    async authenticate(signer, options) {
+        const socket = this.socket;
+        const challenge = this.challenge;
+        const template = authTemplate(this.url, challenge);
+        const key = await signer.getPublicKey();
+        const event = await signer.signEvent(structuredClone(template));
+        if (this.socket !== socket || this.challenge !== challenge) throw new Error('Challenge expired');
+        if (event.pubkey !== key || event.kind !== template.kind || event.content !== '' ||
+            event.created_at !== template.created_at || JSON.stringify(event.tags) !== JSON.stringify(template.tags)) {
+            throw new Error('Signer modified authentication event');
+        }
+        return this._sendEvent('AUTH', event, options);
+    }
+
+    publish(event, options) {
+        return this._sendEvent('EVENT', event, options);
+    }
+
+    _sendEvent(verb, event, { timeout = 10000 } = {}) {
         if (!this.connected) return Promise.reject(new Error('Relay disconnected'));
         if (!verifyEvent(event)) return Promise.reject(new Error('Invalid event'));
         if (this.pending.has(event.id)) return Promise.reject(new Error('Publication already pending'));
@@ -111,7 +135,7 @@ export class Relay {
             };
             const timer = setTimeout(() => finish(false, 'Publication timed out'), timeout);
             this.pending.set(event.id, finish);
-            try { this.socket.send(JSON.stringify(['EVENT', event])); }
+            try { this.socket.send(JSON.stringify([verb, event])); }
             catch (error) { finish(false, error.message); }
         });
     }

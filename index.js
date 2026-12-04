@@ -32,6 +32,14 @@ class NostrClient extends DHT {
         this.feedSubscriptions = new Set();
     }
 
+    async authenticate(url = this.relays[0], options) {
+        if (this._destroyed || !this.signer) throw new Error('An active client and signer are required');
+        if (!this.relays.includes(url)) throw new Error('Unknown relay');
+        await this._ensureRelayReady();
+        const relay = this.pool ? await this.pool.ensureRelay(url) : this.relay;
+        return relay.authenticate(this.signer, options);
+    }
+
     getRelayInformation(url = this.relays[0], options) {
         return fetchRelayInformation(url, options);
     }
