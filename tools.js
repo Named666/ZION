@@ -160,12 +160,21 @@ export class SimplePool {
         const subs = [];
         const seen = new Set();
         let closed = false;
-        let remaining = urls.length;
-        const finish = () => { if (--remaining === 0 && !closed) handlers.oneose?.(); };
-        if (!remaining) queueMicrotask(() => { if (!closed) handlers.oneose?.(); });
-        for (const url of urls) {
-            let finished = false;
-            const end = () => { if (!finished) { finished = true; finish(); } };
+        const targets = [...new Set(urls)];
+        const reasons = new Map();
+        let eoseCount = 0;
+        if (!targets.length) queueMicrotask(() => {
+            if (!closed) handlers.onclose?.([]);
+        });
+        for (const url of targets) {
+            let receivedEose = false;
+            const end = reason => {
+                if (closed || reasons.has(url)) return;
+                reasons.set(url, reason instanceof Error ? reason.message : reason);
+                if (reasons.size === targets.length) {
+                    handlers.onclose?.(targets.map(target => reasons.get(target)));
+                }
+            };
             this.ensureRelay(url).then(relay => {
                 if (closed) return;
                 subs.push(relay.subscribe(filters, {
@@ -174,7 +183,11 @@ export class SimplePool {
                         seen.add(event.id);
                         handlers.onevent?.(event);
                     },
-                    oneose: end,
+                    oneose: () => {
+                        if (closed || receivedEose || reasons.has(url)) return;
+                        receivedEose = true;
+                        if (++eoseCount === targets.length) handlers.oneose?.();
+                    },
                     onclose: end
                 }));
             }).catch(end);

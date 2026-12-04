@@ -30,6 +30,7 @@ class NostrClient extends DHT {
         const key = typeof input === 'string' && !relayInput ? input : options.npub;
         super(key || '', options);
         this.feedSubscriptions = new Set();
+        this.pendingQueries = new Set();
     }
 
     async authenticate(url = this.relays[0], options) {
@@ -71,6 +72,42 @@ class NostrClient extends DHT {
         return stop;
     }
 
+    async querySync(filter, { maxWait = 10000 } = {}) {
+        if (this._destroyed) throw new Error('Client closed');
+        if (!Number.isSafeInteger(maxWait) || maxWait < 0 || maxWait > 2147483647) {
+            throw new RangeError('maxWait must be a nonnegative timeout in milliseconds');
+        }
+        const events = [];
+        return new Promise((resolve, reject) => {
+            let stop;
+            const finish = () => {
+                clearTimeout(timer);
+                this.pendingQueries.delete(finish);
+                stop?.();
+                resolve(events);
+            };
+            const timer = setTimeout(finish, maxWait);
+            this.pendingQueries.add(finish);
+            try {
+                stop = this.subscribe([filter], {
+                    onEvent: event => events.push(event),
+                    onEose: finish,
+                    onClose: finish
+                });
+            } catch (error) {
+                clearTimeout(timer);
+                this.pendingQueries.delete(finish);
+                reject(error);
+            }
+        });
+    }
+
+    async get(filter, options) {
+        const events = await this.querySync({ ...filter, limit: 1 }, options);
+        events.sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
+        return events[0] ?? null;
+    }
+
     async publish(template) {
         if (this._destroyed) throw new Error('Client closed');
         await this._ensureIdentity();
@@ -78,6 +115,7 @@ class NostrClient extends DHT {
     }
 
     destroy() {
+        for (const finish of this.pendingQueries) finish();
         for (const stop of this.feedSubscriptions) stop();
         super.destroy();
         if (!this.opts.pool) this.pool?.close();

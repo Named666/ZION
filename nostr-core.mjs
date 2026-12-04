@@ -17,16 +17,4 @@ export function verifyEvent(event) {
     return id === event.id && schnorr.verify(bytes(event.sig), bytes(event.id), bytes(event.pubkey));
   } catch { return false; }
 }
-export function matchFilters(filters, event) {
-  return filters.some(filter => {
-    for (const [key, expected] of Object.entries(filter)) {
-      if (key === 'ids' && !expected.some(id => event.id.startsWith(id))) return false;
-      if (key === 'authors' && !expected.some(author => event.pubkey.startsWith(author))) return false;
-      if (key === 'kinds' && !expected.includes(event.kind)) return false;
-      if (key === 'since' && event.created_at < expected) return false;
-      if (key === 'until' && event.created_at > expected) return false;
-      if (key.startsWith('#') && !event.tags.some(tag => tag[0] === key.slice(1) && expected.includes(tag[1]))) return false;
-    }
-    return true;
-  });
-}
+export { matchFilters } from './filter.js';

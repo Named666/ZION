@@ -15,6 +15,10 @@ const stopFeed = client.subscribe([{ kinds: [1], limit: 20 }], {
     onEose() { console.log('Initial relay results finished'); },
     onClose(reason) { console.log('Subscription closed:', reason); }
 });</code></pre><p>The subscription checks signatures and matches incoming notes against your filter. EOSE marks the end of stored results on this relay. Leave the subscription open to receive new notes. Pass an array of relay URLs to use the pool, which deduplicates deliveries by event ID.</p></section>
+<section><h2>Read a snapshot</h2><pre><code>const notes = await client.querySync({ kinds: [1], limit: 20 });
+const latest = await client.get({ kinds: [1], authors: [pubkey] }, { maxWait: 5000 });</code></pre>
+<p>Use the author’s full 64-character hex key. The limit applies per relay. A snapshot returns collected events at the end of replay, on closure, or on timeout (10 seconds by default). An empty result can also mean no relay responded in time. <code>get</code> returns the newest match or <code>null</code>.</p>
+<p>For a pooled live feed, EOSE means every subscribed relay finished replay. A failed relay does not interrupt the remaining feeds. After all relays close, the close callback receives reasons in relay order.</p></section>
 <section id="write"><h2>Publish and observe acceptance</h2><p>With a NIP-07 signer available, run this from your app’s publish action. The template contains the fields the author controls. The signer supplies the public key, event ID and signature.</p><pre><code>const note = await client.publish({
     kind: 1,
     created_at: Math.floor(Date.now() / 1000),
