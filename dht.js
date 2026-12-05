@@ -1,11 +1,13 @@
 import { EventEmitter } from './event-emitter.js';
 import { WebRTCManager } from "./webrtc.js";
+import { fetchRelayInformation, relayIdentity } from './nips/11.js';
+import { readRelayList } from './nips/65.js';
 import { RoutingTable } from './routing.js';
 import { Wire } from './wire.js';
 import { devlog, toHex } from './utils.js';
 import { Torrent } from './torrent.js';
 import { createTorrent, parseMagnet } from './magnet.js';
-import { Relay, SimplePool, verifyEvent, nip19 } from './tools.js';
+import { Relay, SimplePool, compareEvents, verifyEvent, nip19 } from './tools.js';
 import {
     createPing,
     createPong,
@@ -702,6 +704,7 @@ export class DHT extends EventEmitter {
     destroy() {
         if (this._destroyed) return;
         this._destroyed = true;
+        this._publicationPool?.close();
 
         // Fire-and-forget deletion for every announcement we own. We do NOT
         // await — the browser will not block unload on unresolved promises,
@@ -1697,6 +1700,82 @@ export class DHT extends EventEmitter {
         return key;
     }
 
+    async _relayLists(authors) {
+        const lists = new Map();
+        if (!authors.size) return lists;
+        let sub;
+        const filter = { kinds: [10002], authors: [...authors] };
+        await new Promise(resolve => {
+            const finish = () => {
+                clearTimeout(timer);
+                resolve();
+            };
+            const timer = setTimeout(finish, 3000);
+            const handlers = {
+                onevent(event) {
+                    if (event.kind !== 10002 || !authors.has(event.pubkey) || !verifyEvent(event)) return;
+                    const previous = lists.get(event.pubkey);
+                    if (!previous || compareEvents(event, previous) < 0) lists.set(event.pubkey, event);
+                },
+                oneose: finish, onclose: finish
+            };
+            try {
+                sub = this.pool ? this.pool.subscribeMany(this.relays, [filter], handlers)
+                                : this.relay.subscribe([filter], handlers);
+            } catch { finish(); }
+        });
+        sub?.close();
+        return lists;
+    }
+
+    async _chordRelays(authorPubkey) {
+        const ring = new RoutingTable();
+        const members = await Promise.all(this.relays.map(async url => {
+            try {
+                const info = await fetchRelayInformation(url, { signal: AbortSignal.timeout(3000) });
+                const npub = relayIdentity(info);
+                if (npub) return { npub, url };
+            } catch { /* Missing relay information excludes this endpoint from the ring. */ }
+        }));
+        for (const member of members) {
+            if (member) ring.addPeer(member);
+        }
+        return ring.getParallelHops(authorPubkey, 1).map(member => member.url);
+    }
+
+    async _publishRouted(event) {
+        const authors = new Set(event.tags.filter(([name, key]) =>
+            name === 'p' && /^[0-9a-f]{64}$/.test(key)).map(tag => tag[1]));
+        if (event.kind !== 10002) authors.add(event.pubkey);
+        const lists = await this._relayLists(authors);
+        const authorList = event.kind === 10002 ? event : lists.get(event.pubkey);
+        const writes = authorList ? readRelayList(authorList).write : [];
+        const targets = new Set(writes);
+        if (event.kind === 10002) {
+            for (const url of this.relays) targets.add(url);
+        } else if (!writes.length) {
+            for (const url of await this._chordRelays(event.pubkey)) targets.add(url);
+        }
+        for (const [name, key] of event.tags) {
+            if (name !== 'p') continue;
+            const list = key === event.pubkey ? authorList : lists.get(key);
+            if (list) for (const url of readRelayList(list).read) targets.add(url);
+        }
+        if (!targets.size) throw new Error('No eligible relay for publication');
+        const send = (url, value) => {
+            if (this.relay?.url === url) return this.relay.publish(value);
+            const pool = this.pool ?? (this._publicationPool ??= new SimplePool());
+            return Promise.any(pool.publish([url], value));
+        };
+        await Promise.any([...targets].map(async url => {
+            await send(url, event);
+            if (authorList && authorList !== event) {
+                try { await send(url, authorList); }
+                catch (error) { devlog('[DHT] Relay list publication failed', url, error); }
+            }
+        }));
+    }
+
     async _signAndPublish(eventTemplate, propagate = false) {
         try {
             await this._ensureRelayReady();
@@ -1726,15 +1805,7 @@ export class DHT extends EventEmitter {
                 JSON.stringify(signedEvent.tags) !== JSON.stringify(eventTemplate.tags)) {
                 throw new Error('Signer returned an invalid or modified event');
             }
-            if (this.pool && typeof this.pool.publish === 'function' && this.relays.length > 0) {
-                await Promise.any(this.pool.publish(this.relays, signedEvent));
-                devlog('[DHT] Published NIP-AC event kind', signedEvent.kind, 'to pool relays', this.relays);
-            } else if (this.relay && typeof this.relay.publish === 'function') {
-                await this.relay.publish(signedEvent);
-                devlog('[DHT] Published NIP-AC event kind', signedEvent.kind, 'id', signedEvent.id?.slice(0, 8));
-            } else {
-                devlog('[DHT] No relay or pool configured to publish event kind', signedEvent.kind);
-            }
+            await this._publishRouted(signedEvent);
             return signedEvent;
         } catch (err) {
             if (propagate) throw err;

@@ -1,8 +1,8 @@
 // Public ZION torrent and Nostr entry point.
 import { fetchRelayInformation } from './nips/11.js';
-import { DHT } from './dht.js';
 export { Torrent } from './torrent.js';
-export { DHT } from './dht.js';
+import { DHT } from './dht.js';
+export { DHT };
 export { WebRTCManager } from './webrtc.js';
 export { File } from './file.js';
 export { createTorrent, parseMagnet, createRoom } from './magnet.js';

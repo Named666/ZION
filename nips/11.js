@@ -19,3 +19,10 @@ export async function fetchRelayInformation(relayURL, { signal, fetch: request =
 }
 
 export const fetch = fetchRelayInformation;
+
+export function relayIdentity(info) {
+    for (const key of [info?.self, info?.pubkey]) {
+        if (typeof key === 'string' && /^[0-9a-f]{64}$/i.test(key)) return key.toLowerCase();
+    }
+    return null;
+}
