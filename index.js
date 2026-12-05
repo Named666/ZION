@@ -22,6 +22,7 @@ export { matchFilters, serializeEvent, verifyEvent } from './nostr-core.mjs';
 export { matchFilter, mergeFilters, getFilterLimit } from './filter.js';
 export { parseReferences } from './references.js';
 export * as nip04 from './nips/04.js';
+export * as nip05 from './nips/05.js';
 export * as nip06 from './nips/06.js';
 export * as nip10 from './nips/10.js';
 export * as nip11 from './nips/11.js';

@@ -6,7 +6,6 @@
   "exports": {
     ".": "./index.js",
     "./tools": "./tools.js",
-    "./pure": "./pure.js",
     "./filter": "./filter.js",
     "./nip01": "./nips/01.js",
     "./nip02": "./nips/02.js",
