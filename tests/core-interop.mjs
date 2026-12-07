@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as zion from '@named666/zion/pure';
+import * as zion from 'zion/pure';
 
 test('ZION event hashes and Schnorr signatures round-trip independently', () => {
     const key = zion.generateSecretKey();

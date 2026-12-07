@@ -32,7 +32,7 @@ test('publish uses the latest author writes and tagged recipient reads, copying 
     client.close();
 });
 
-test('Chord fallback wraps and routes only to relays with NIP-11 identities', async () => {
+test('Chord fallback prefers NIP-11 identities and uses configured relays when none qualify', async () => {
     const client = Object.create(NostrDHT.prototype);
     const info = [{ self: '1'.repeat(64), pubkey: 'e'.repeat(64) }, {}, { self: 'bad', pubkey: '3'.repeat(64) },
         { self: '5'.repeat(64) }, { pubkey: '7'.repeat(64) }];
@@ -49,8 +49,9 @@ test('Chord fallback wraps and routes only to relays with NIP-11 identities', as
             await client._publishRouted({ id, pubkey: '4'.repeat(64), tags: [], kind: 1 });
         }
         assert.deepEqual(sent, [client.relays[3], client.relays[3]]);
-        client.relays = [client.relays[1]];
-        await assert.rejects(client._publishRouted({ id: '0'.repeat(64), pubkey: 'a'.repeat(64), tags: [], kind: 1 }),
-            /No eligible relay/);
+        const noIdentityRelay = client.relays[1];
+        client.relays = [noIdentityRelay];
+        await client._publishRouted({ id: '0'.repeat(64), pubkey: 'a'.repeat(64), tags: [], kind: 1 });
+        assert.deepEqual(sent, ['wss://relay.example/3', 'wss://relay.example/3', noIdentityRelay]);
     } finally { nip11.useFetchImplementation(undefined); }
 });

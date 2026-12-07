@@ -2,6 +2,8 @@ import { EventEmitter } from './event-emitter.js';
 import { WebRTCManager } from "./webrtc.js";
 import { fetchRelayInformation, relayIdentity } from './nips/11.js';
 import { readRelayList } from './nips/65.js';
+import { createDeletionRequest } from './nips/09.js';
+import { createNipAcEventTemplate } from './nips/ac.js';
 import { RoutingTable } from './routing.js';
 import { Wire } from './wire.js';
 import { devlog, toHex } from './utils.js';
@@ -11,12 +13,10 @@ import { Relay, SimplePool, compareEvents, verifyEvent, nip19 } from './tools.js
 import {
     createPing,
     createPong,
-    createConnectRequest,
     createOffer,
     createAnswer,
     createCandidate,
-    createAnnouncement,
-    createDeletionRequest
+    createAnnouncement
 } from './signaling.js';
 
 // Distributed Hash Table (DHT) implementation for the torrent network
@@ -41,6 +41,9 @@ export class DHT extends EventEmitter {
 
         // Active announced torrents / identifiers: identifier => { eventId, identifier, createdAt, signedEvent }
         this.myAnnouncements = new Map();
+        this._retractedStaleAnnouncements = new Set();
+        this._destroyCleanupPromise = null;
+        this._destroyCleanupSucceeded = false;
         // Torrents tracked by this DHT instance: identifier => Torrent instance
         this.torrents = new Map();
         this.peerTorrents = new Map(); // peerId => Torrent
@@ -131,8 +134,7 @@ export class DHT extends EventEmitter {
                     this.relay = r;
                     devlog('[DHT] Single relay connected:', single, 'status:', r.status);
                     if (opts.autoSubscribe !== false) {
-                        this.subscribeSignaling();
-                        this._subscribeOwnAnnouncements();
+                        this._subscribeToRelayEvents();
                     }
                     return r;
                 }).catch(err => {
@@ -150,11 +152,16 @@ export class DHT extends EventEmitter {
         }
 
         if (opts.autoSubscribe !== false && (this.pool || this.relay)) {
-            this.subscribeSignaling();
-            this._subscribeOwnAnnouncements();
+            this._subscribeToRelayEvents();
         } else {
             devlog('[DHT] _initRelays: no auto-subscribe (pool:', !!this.pool, 'relay:', !!this.relay, ')');
         }
+    }
+
+    _subscribeToRelayEvents() {
+        if (this._destroyed) return;
+        this.subscribeSignaling();
+        this._subscribeOwnAnnouncements();
     }
 
     async _ensureIdentity() {
@@ -166,8 +173,7 @@ export class DHT extends EventEmitter {
             if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) throw new Error('Invalid signer public key');
             this.npub = this.wrtc.npub = key;
             if (this.opts.autoSubscribe !== false && await this._ensureRelayReady() && !this._destroyed) {
-                this.subscribeSignaling();
-                this._subscribeOwnAnnouncements();
+                this._subscribeToRelayEvents();
             }
         }).finally(() => { this._identityPromise = null; });
         await this._identityPromise;
@@ -213,8 +219,7 @@ export class DHT extends EventEmitter {
             return;
         }
 
-        this.subscribeSignaling();
-        this._subscribeOwnAnnouncements();
+        this._subscribeToRelayEvents();
     }
 
     /**
@@ -229,8 +234,7 @@ export class DHT extends EventEmitter {
                     this.relay = r;
                     this.relays = [relay];
                     this.pool = null;
-                    this.subscribeSignaling();
-                    this._subscribeOwnAnnouncements();
+                    this._subscribeToRelayEvents();
                     return r;
                 });
                 await this._relayReadyPromise;
@@ -243,8 +247,7 @@ export class DHT extends EventEmitter {
             this.relays = [relay.url || relay];
             this.pool = null;
             this._relayReadyPromise = Promise.resolve(relay);
-            this.subscribeSignaling();
-            this._subscribeOwnAnnouncements();
+            this._subscribeToRelayEvents();
         }
     }
 
@@ -420,7 +423,13 @@ export class DHT extends EventEmitter {
         if (topic) this._dialTopics.set(peerHex, topic);
 
         // Step 1: Create connect-request event (with optional info_hash topic)
-        const connectReqTemplate = createConnectRequest(this._getPubkeyHex(), peerHex, topic);
+        const tags = [['p', peerHex]];
+        if (topic) tags.push(['d', topic]);
+        const connectReqTemplate = createNipAcEventTemplate({
+            pubkey: this._getPubkeyHex(),
+            tags,
+            op: 'connect'
+        });
         const signedReq = await this._signAndPublish(connectReqTemplate);
         if (!signedReq) {
             devlog('[DHT] connectPeer: sign/publish of connect-request FAILED to', peerHex.slice(0, 8));
@@ -496,10 +505,19 @@ export class DHT extends EventEmitter {
      * and publishing a NIP-09 deletion request (kind 5) to remove the announcement.
      * @param {string} identifier - Content hash, topic, or infoHash to remove
      * @param {string} [reason] - Optional reason text for deletion
+     * @param {object} [snapshot] - Captured announcement record for exact-ID cleanup
      * @returns {Promise<object|null>} The published kind 5 deletion event
      */
-    async unannounce(identifier, reason = 'Stopped seeding torrent') {
-        if (!identifier) return null;
+    async unannounce(identifier, reason = 'Stopped seeding torrent', snapshot = null) {
+        if (typeof identifier !== 'string' || !identifier) return null;
+        if (!this._retractedStaleAnnouncements) this._retractedStaleAnnouncements = new Set();
+        const snapshotSpecific = snapshot !== null;
+        const currentAtStart = this.myAnnouncements.get(identifier);
+        const announcement = snapshotSpecific ? snapshot : currentAtStart;
+        const targetEventId = announcement?.eventId;
+        const targetRecord = snapshotSpecific
+            ? snapshot?.record || (targetEventId && currentAtStart?.eventId === targetEventId ? currentAtStart : null)
+            : currentAtStart;
 
         // 1. Close and remove the announcement discovery subscription
         this.unsubscribeAnnouncements(identifier);
@@ -508,15 +526,13 @@ export class DHT extends EventEmitter {
         this.torrents.delete(identifier);
 
         const myPubkey = this._getPubkeyHex();
-        if (!myPubkey) return null;
+        if (typeof myPubkey !== 'string' || !/^[0-9a-f]{64}$/i.test(myPubkey)) return null;
 
-        const announcement = this.myAnnouncements.get(identifier);
-        this.myAnnouncements.delete(identifier);
-
-        // 3. Build NIP-09 deletion event template (kind 5)
-        // References the announcement event id (e tag) and addressable coordinate (a tag: 30600:<pubkey>:<identifier>)
-        const addressableTag = `30600:${myPubkey}:${identifier}`;
-        const eventIds = announcement?.eventId ? [announcement.eventId] : [];
+        // Snapshot cleanup retains the captured event ID and addresses the
+        // replaceable coordinate; normal removal uses the same cleanup tags.
+        const coordinate = `30600:${myPubkey}:${identifier}`;
+        const addressableTag = coordinate;
+        const eventIds = targetEventId ? [targetEventId] : [];
 
         const delTemplate = createDeletionRequest(myPubkey, {
             eventIds,
@@ -527,7 +543,21 @@ export class DHT extends EventEmitter {
         });
 
         devlog('[DHT] Publishing NIP-09 deletion request for identifier', identifier, delTemplate);
-        return await this._signAndPublish(delTemplate);
+        const signed = await this._signAndPublish(delTemplate);
+        if (signed) {
+            const currentAnnouncement = this.myAnnouncements.get(identifier);
+            const targetStillCurrent = targetRecord
+                ? currentAnnouncement === targetRecord ||
+                    (targetEventId && currentAnnouncement?.eventId === targetEventId)
+                : targetEventId
+                    ? currentAnnouncement?.eventId === targetEventId
+                    : !currentAnnouncement;
+            if (targetStillCurrent) {
+                if (currentAnnouncement) this.myAnnouncements.delete(identifier);
+                this._retractedStaleAnnouncements.add(coordinate);
+            }
+        }
+        return signed;
     }
 
     /**
@@ -671,7 +701,7 @@ export class DHT extends EventEmitter {
             ? torrentOrInfoHash
             : torrentOrInfoHash?.info_hash;
 
-        if (!info_hash) return null;
+        if (typeof info_hash !== 'string' || !info_hash) return null;
 
         const torrent = this.torrents.get(info_hash) ||
             (torrentOrInfoHash instanceof Torrent ? torrentOrInfoHash : null);
@@ -695,69 +725,88 @@ export class DHT extends EventEmitter {
      * outstanding kind-30600 announcement, close all subscriptions and
      * WebRTC connections, and cancel all reconnect / ping timers.
      *
-     * Safe to call from a `pagehide` / `beforeunload` handler — the kind-5
-     * deletions are fire-and-forget on the websocket send buffer so that
-     * peers do not see us as a seeder for torrents we no longer hold on
-     * the next page load. Without this, a reload leaves a persistent
-     * "we are a seeder" advert on the relay for every torrent we touched.
+     * Safe to call from a `pagehide` / `beforeunload` handler. It snapshots
+     * outstanding announcements and awaits each best-effort kind-5 attempt
+     * before closing relay and subscription resources.
      */
     destroy() {
-        if (this._destroyed) return;
-        this._destroyed = true;
-        this._publicationPool?.close();
-
-        // Fire-and-forget deletion for every announcement we own. We do NOT
-        // await — the browser will not block unload on unresolved promises,
-        // but the relay usually receives the frame off the ws send buffer.
-        for (const id of Array.from(this.myAnnouncements.keys())) {
-            try { this.unannounce(id, 'session ended'); } catch {}
+        if (this._destroyCleanupPromise) return this._destroyCleanupPromise;
+        if (this._destroyCleanupSucceeded && (!this.myAnnouncements || this.myAnnouncements.size === 0)) {
+            return Promise.resolve(true);
         }
 
-        // Cancel all timers
-        this._stopPingLoop();
-        if (this._reconnectTimers) {
-            for (const t of this._reconnectTimers.values()) clearTimeout(t);
-            this._reconnectTimers.clear();
-        }
-        if (this._connectTimers) {
-            for (const t of this._connectTimers.values()) clearTimeout(t);
-            this._connectTimers.clear();
-        }
+        const snapshot = Array.from(this.myAnnouncements?.entries?.() || [])
+            .map(([identifier, record]) => ({ identifier, eventId: record?.eventId, record }));
 
-        // Close all subscriptions
-        for (const sub of this._subscriptions.splice(0)) {
-            try {
-                if (typeof sub.close === 'function') sub.close();
-                else if (typeof sub.unsub === 'function') sub.unsub();
-            } catch {}
-        }
-        this._announcementSubs.clear();
-        this._signalingSub = null;
-        if (this._ownAnnouncementSub) {
-            try {
-                if (typeof this._ownAnnouncementSub.close === 'function') this._ownAnnouncementSub.close();
-                else if (typeof this._ownAnnouncementSub.unsub === 'function') this._ownAnnouncementSub.unsub();
-            } catch {}
-            this._ownAnnouncementSub = null;
-        }
-
-        // Tear down WebRTC connections
-        if (this.wrtc?.activeConnections) {
-            for (const pc of this.wrtc.activeConnections.values()) {
-                try { pc.close(); } catch {}
+        const cleanup = (async () => {
+            let success = true;
+            for (const entry of snapshot) {
+                try {
+                    const signed = await this.unannounce(entry.identifier, 'session ended', entry);
+                    if (!signed) success = false;
+                } catch {
+                    success = false;
+                }
             }
-            this.wrtc.activeConnections.clear();
-            this.wrtc.dataChannels?.clear?.();
-        }
 
-        // Destroy torrents
-        for (const torrent of this.torrents.values()) {
-            try { torrent.destroy?.(); } catch {}
-        }
-        this.torrents.clear();
-        this.peers.clear();
-        this.sessions.clear();
-        this.sessionByPeer.clear();
+            this._destroyed = true;
+            try { this._stopPingLoop?.(); } catch {}
+            if (this._reconnectTimers) {
+                for (const timer of this._reconnectTimers.values()) clearTimeout(timer);
+                this._reconnectTimers.clear();
+            }
+            if (this._connectTimers) {
+                for (const timer of this._connectTimers.values()) clearTimeout(timer);
+                this._connectTimers.clear();
+            }
+
+            for (const sub of (this._subscriptions?.splice(0) || [])) {
+                try {
+                    if (typeof sub.close === 'function') sub.close();
+                    else if (typeof sub.unsub === 'function') sub.unsub();
+                } catch {}
+            }
+            this._announcementSubs?.clear?.();
+            this._signalingSub = null;
+            if (this._ownAnnouncementSub) {
+                try {
+                    if (typeof this._ownAnnouncementSub.close === 'function') this._ownAnnouncementSub.close();
+                    else if (typeof this._ownAnnouncementSub.unsub === 'function') this._ownAnnouncementSub.unsub();
+                } catch {}
+                this._ownAnnouncementSub = null;
+            }
+
+            if (this.wrtc?.activeConnections) {
+                for (const pc of this.wrtc.activeConnections.values()) {
+                    try { pc.close(); } catch {}
+                }
+                this.wrtc.activeConnections.clear();
+                this.wrtc.dataChannels?.clear?.();
+            }
+            if (this.torrents) {
+                for (const torrent of this.torrents.values()) {
+                    try { torrent.destroy?.(); } catch {}
+                }
+                this.torrents.clear();
+            }
+            this.peers?.clear?.();
+            this.sessions?.clear?.();
+            this.sessionByPeer?.clear?.();
+            try { this._publicationPool?.close?.(); } catch {}
+
+            this._destroyCleanupSucceeded = success;
+            return success;
+        })();
+
+        this._destroyCleanupPromise = cleanup;
+        cleanup.finally(() => {
+            if (this._destroyCleanupPromise === cleanup) this._destroyCleanupPromise = null;
+        });
+        return cleanup;
+    }
+
+    close() {
+        return this.destroy();
     }
 
     /**
@@ -1128,20 +1177,23 @@ export class DHT extends EventEmitter {
      */
     async _sendRejection(peerPubkey, identifier) {
         const myPubkey = this._getPubkeyHex();
-        if (!myPubkey || !peerPubkey || !identifier) return null;
+        if (typeof myPubkey !== 'string' || !/^[0-9a-f]{64}$/i.test(myPubkey) ||
+            typeof peerPubkey !== 'string' || !/^[0-9a-f]{64}$/i.test(peerPubkey) ||
+            typeof identifier !== 'string' || !identifier) return null;
         const addressableTag = `30600:${myPubkey}:${identifier}`;
         const delTemplate = createDeletionRequest(myPubkey, {
             addressableTags: [addressableTag],
             kinds: [30600],
             identifier,
-            reason: 'No longer hold this torrent'
+            reason: 'No longer hold this torrent',
+            peerPubkey
         });
-        // Address the retraction to the specific peer so it is delivered to
-        // their signaling subscription (#p filter) as well as any discovery
-        // subscription watching the identifier.
-        delTemplate.tags.push(['p', peerPubkey]);
         devlog('[DHT] Sending rejection to', peerPubkey.slice(0, 8), 'for identifier', identifier.slice(0, 12));
-        return await this._signAndPublish(delTemplate);
+        try {
+            return await this._signAndPublish(delTemplate);
+        } catch {
+            return null;
+        }
     }
 
     /**
@@ -1164,10 +1216,46 @@ export class DHT extends EventEmitter {
             authors: [pubkey]
         };
 
+        let reconciliationStarted = false;
+        const reconcileStaleAnnouncements = async () => {
+            if (reconciliationStarted) return;
+            reconciliationStarted = true;
+            // Wait until the relay has replayed its stored events so this
+            // snapshot includes every announcement known at startup.
+            await Promise.resolve();
+            for (const [identifier, record] of [...this.myAnnouncements]) {
+                if (this._destroyed) return;
+                if (this.torrents?.has(identifier)) continue;
+                const coordinate = `30600:${pubkey}:${identifier}`;
+                if (this._retractedStaleAnnouncements?.has(coordinate)) continue;
+                devlog('[DHT] Retracting stale announcement for', identifier.slice(0, 12));
+                try {
+                    await this.unannounce(identifier, 'No longer hold this torrent', {
+                        identifier,
+                        eventId: record?.eventId,
+                        record
+                    });
+                } catch (err) {
+                    devlog('[DHT] Failed to retract stale announcement for', identifier.slice(0, 12), err?.message);
+                }
+            }
+        };
+
         const handleOwnAnnouncement = (event) => {
-            const dTag = event.tags?.find(t => t[0] === 'd');
+            if (event?.kind !== 30600 || event.pubkey !== pubkey) return;
+            const dTag = Array.isArray(event.tags)
+                ? event.tags.find(t => Array.isArray(t) && t[0] === 'd')
+                : null;
             const identifier = dTag?.[1];
-            if (!identifier) return;
+            if (typeof identifier !== 'string' || !identifier) return;
+            const existing = this.myAnnouncements.get(identifier);
+            const replace = !existing ||
+                event.created_at > existing.createdAt ||
+                (event.created_at === existing.createdAt &&
+                    typeof event.id === 'string' &&
+                    typeof existing.eventId === 'string' &&
+                    event.id.localeCompare(existing.eventId) > 0);
+            if (!replace) return;
             // Record the live announcement so we can retract it later if it
             // goes stale (we no longer hold the torrent but the advert lives on).
             this.myAnnouncements.set(identifier, {
@@ -1176,6 +1264,8 @@ export class DHT extends EventEmitter {
                 createdAt: event.created_at,
                 signedEvent: event
             });
+            if (!this._retractedStaleAnnouncements) this._retractedStaleAnnouncements = new Set();
+            this._retractedStaleAnnouncements.delete(`30600:${pubkey}:${identifier}`);
             devlog('[DHT] Tracked own announcement for', identifier.slice(0, 12), 'id', event.id?.slice(0, 8));
         };
 
@@ -1186,12 +1276,18 @@ export class DHT extends EventEmitter {
                 if (this.pool && typeof this.pool.subscribeMany === 'function' && this.relays.length > 0) {
                     sub = this.pool.subscribeMany(this.relays, [filter], {
                         onevent: handleOwnAnnouncement,
-                        oneose: () => devlog('[DHT] Own-announcement subscription EOSE')
+                        oneose: () => {
+                            devlog('[DHT] Own-announcement subscription EOSE');
+                            reconcileStaleAnnouncements();
+                        }
                     });
                 } else if (this.relay && typeof this.relay.subscribe === 'function') {
                     sub = this.relay.subscribe([filter], {
                         onevent: handleOwnAnnouncement,
-                        oneose: () => devlog('[DHT] Own-announcement subscription EOSE')
+                        oneose: () => {
+                            devlog('[DHT] Own-announcement subscription EOSE');
+                            reconcileStaleAnnouncements();
+                        }
                     });
                 }
                 if (sub) {
@@ -1215,7 +1311,11 @@ export class DHT extends EventEmitter {
     }
 
     async _handleConnectRequest(event) {
-        const requesterPubkey = event.pubkey;
+        const requesterPubkey = event?.pubkey;
+        if (typeof requesterPubkey !== 'string' || !/^[0-9a-f]{64}$/i.test(requesterPubkey)) {
+            devlog('[DHT] Ignoring connect-request with invalid requester pubkey');
+            return;
+        }
         const sessionId = event.id;
 
         // Info_hash / topic gating: if the connect-request carries a `d` tag
@@ -1224,23 +1324,29 @@ export class DHT extends EventEmitter {
         // reload leaves a stale kind-30600 advert on the relay so other
         // peers dial us for content we no longer have and we blindly answer,
         // wasting a WebRTC negotiation and blocking the real handshake.
-        const topicTag = event.tags?.find(t => t[0] === 'd');
+        const topicTag = Array.isArray(event.tags)
+            ? event.tags.find(tag => Array.isArray(tag) && tag[0] === 'd')
+            : null;
         const topic = topicTag?.[1];
-        if (topic && !this.torrents.has(topic)) {
+        if (typeof topic === 'string' && topic && !this.torrents.has(topic)) {
             devlog('[DHT] Rejecting connect-request from', requesterPubkey.slice(0, 8), '- no torrent for topic', topic.slice(0, 12));
             // Tell the requester to stop dialing us for this identifier and
             // to drop any other queued dials for it. Without this the
             // requester's 6s connect-timeout + reconnect backoff loops
             // forever against a peer that will never answer.
-            await this._sendRejection(requesterPubkey, topic);
+            try { await this._sendRejection(requesterPubkey, topic); } catch {}
             // We hold a stale announcement for content we no longer have —
             // retract it (NIP-09 kind 5) so other peers stop discovering us
             // under this identifier. This is the "abrupt session end left the
             // advert on the relay" case: clean it up lazily on first proof
             // that it is stale.
-            if (this.myAnnouncements.has(topic)) {
+            const myPubkey = this._getPubkeyHex();
+            const coordinate = myPubkey ? `30600:${myPubkey}:${topic}` : '';
+            if (coordinate && !this._retractedStaleAnnouncements?.has(coordinate)) {
                 devlog('[DHT] Stale announcement for', topic.slice(0, 12), '- publishing retraction');
-                try { await this.unannounce(topic, 'No longer hold this torrent'); } catch {}
+                try {
+                    await this.unannounce(topic, 'No longer hold this torrent');
+                } catch {}
             }
             return;
         }
@@ -1740,7 +1846,11 @@ export class DHT extends EventEmitter {
         for (const member of members) {
             if (member) ring.addPeer(member);
         }
-        return ring.getParallelHops(authorPubkey, 1).map(member => member.url);
+        const chordRelays = ring.getParallelHops(authorPubkey, 1).map(member => member.url);
+        // Keep publishing available when none of the connected relays advertises
+        // a Chord identity yet. These relays cannot participate in ring routing,
+        // but remain valid Nostr publication targets.
+        return chordRelays.length ? chordRelays : [...this.relays];
     }
 
     async _publishRouted(event) {
@@ -1779,6 +1889,10 @@ export class DHT extends EventEmitter {
     async _signAndPublish(eventTemplate, propagate = false) {
         try {
             await this._ensureRelayReady();
+            const activePubkey = this._getPubkeyHex();
+            if (typeof activePubkey !== 'string' || !/^[0-9a-f]{64}$/i.test(activePubkey)) {
+                throw new Error('The active DHT public key is invalid');
+            }
 
             // NIP-07 signers supply the author. Pass only the unsigned event fields.
             const template = {
@@ -1795,7 +1909,7 @@ export class DHT extends EventEmitter {
             }
 
             if (!signedEvent) throw new Error('A Nostr signer is required');
-            if (signedEvent.pubkey !== this._getPubkeyHex()) {
+            if (signedEvent.pubkey !== activePubkey) {
                 throw new Error('Signer account differs from the active DHT account. Sign in with the current extension account.');
             }
             if (!verifyEvent(signedEvent) ||

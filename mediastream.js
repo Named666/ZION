@@ -5,9 +5,8 @@
  * 1. Blob URL mode - For fully downloaded files, creates a blob URL
  * 2. ServiceWorker streaming - For progressive streaming via fetch interception
  * 
- * MediaSource Extensions (MSE) require specific codec initialization and
- * proper media segments, which is complex for arbitrary torrent data.
- * The ServiceWorker approach lets the browser handle media parsing natively.
+ * The native ServiceWorker URL is the default playback path. MediaRenderer
+ * remains an explicit opt-in for callers that need its MSE behavior.
  */
 
 import { EventEmitter } from './event-emitter.js';
@@ -97,12 +96,12 @@ export function getMediaMimeType(filename) {
  * 
  * Uses ServiceWorker streaming when available (for progressive playback).
  * Falls back to blob URL only for complete files or images.
+ * Callers opt in through renderTo() or renderMedia(); streamTo() uses native
+ * browser playback by default.
  * 
- * Note: MediaSource Extensions (MSE) is NOT used because it requires properly
- * fragmented media (fMP4) or initialization segments. Regular MP4 files often
- * have their moov atom at the end, making MSE streaming impossible without
- * transmuxing. The ServiceWorker approach lets the browser handle seeking
- * and buffering natively.
+ * MediaRenderer's MSE path is opt-in. It may not support every container or
+ * file layout; native playback instead lets the browser handle supported
+ * demuxing, codecs, seeking, and buffering.
  */
 export class MediaRenderer extends EventEmitter {
     constructor(file, elem, opts = {}) {
@@ -145,7 +144,7 @@ export class MediaRenderer extends EventEmitter {
             return 'blob';
         }
 
-        // Prefer MediaSource (MSE) for MP4/WebM when available - best UX for video/audio
+        // Keep MSE available within the explicitly requested MediaRenderer path.
         if (supportsMediaSource(this._file.name) && typeof window !== 'undefined' && window.MediaSource) {
             return 'mse';
         }

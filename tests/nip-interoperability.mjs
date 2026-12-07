@@ -58,3 +58,45 @@ test('Blossom auth templates use expected HTTP authorization tags', async () => 
         assert.equal(event.kind, 24242);
     }
 });
+
+test('newly added NIPs expose specification-compatible event shapes', async () => {
+    const nip03 = await import('../nips/03.js');
+    const ots = nip03.otsEvent('cHJvb2Y=', 'a'.repeat(64), 1);
+    assert.equal(ots.kind, 1040);
+    assert.deepEqual(ots.tags, [['e', 'a'.repeat(64), ''], ['k', '1']]);
+
+    const nip08 = await import('../nips/08.js');
+    assert.deepEqual(nip08.parseMentions('Hi #[0]'), [{ tagIndex: 0, offset: 3 }]);
+    assert.equal(nip08.replaceMentions('#[0]', [['p', 'b'.repeat(64)]], tag => `@${tag[1]}`),
+        `@${'b'.repeat(64)}`);
+
+    const nip38 = await import('../nips/38.js');
+    const status = nip38.statusTemplate('music', 1234, 'Listening');
+    assert.equal(status.kind, 30315);
+    assert.deepEqual(status.tags, [['d', 'music'], ['expiration', '1234']]);
+
+    const nip53 = await import('../nips/53.js');
+    const chat = nip53.liveChatMessage('30311:a:b', 'Hello');
+    assert.equal(chat.kind, 1311);
+    assert.ok(chat.tags.some(tag => tag[0] === 'a' && tag[1] === '30311:a:b'));
+
+    const nip69 = await import('../nips/69.js');
+    const trade = nip69.tradeTemplate({ d: 'order-1', type: 'buy', currency: 'USD',
+        bitcoinAmount: '0', fiatAmount: '100', paymentMethods: ['bank transfer'] });
+    assert.equal(trade.kind, 38383);
+    assert.ok(trade.tags.some(tag => tag[0] === 'f' && tag[1] === 'USD'));
+    assert.ok(trade.tags.some(tag => tag[0] === 'amt' && tag[1] === '0'));
+
+    const nip71 = await import('../nips/71.js');
+    assert.equal(nip71.videoTemplate('id', 'Title', 'Summary', 34235).kind, 34235);
+    assert.equal(nip71.videoTemplate('id', 'Title', 'Summary', 22).kind, 22);
+
+    const nip88 = await import('../nips/88.js');
+    const vote = nip88.pollResponseTemplate('a'.repeat(64), ['one']);
+    assert.ok(vote.tags.some(tag => tag[0] === 'e' && tag[1] === 'a'.repeat(64)));
+
+    const nip90 = await import('../nips/90.js');
+    const request = nip90.jobRequest(5001, [['https://example.com/a', 'url']], { bid: 100, output: 'text/plain' });
+    assert.ok(request.tags.some(tag => tag[0] === 'i' && tag[1] === 'https://example.com/a'));
+    assert.ok(request.tags.some(tag => tag[0] === 'bid' && tag[1] === '100'));
+});

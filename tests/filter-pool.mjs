@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as filters from '@named666/zion/filter';
+import * as filters from 'zion/filter';
 import { SimplePool } from '../tools.js';
 
 test('filter helpers match NIP-01 full keys, prefixes and tag semantics', () => {

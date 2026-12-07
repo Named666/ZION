@@ -510,11 +510,9 @@ export class File extends EventEmitter {
     }
 
     /**
-     * Render file to a media element using MediaSource API
-     * This is the preferred method for streaming video/audio as it provides:
-     * - Proper seeking support
-     * - Progressive playback during download
-     * - Better memory management
+     * Opt in to the MediaRenderer path for this file.
+     * Native browser playback through streamTo() is preferred when the
+     * ServiceWorker bridge is available.
      * 
      * @param {HTMLVideoElement|HTMLAudioElement} elem - The media element to render to
      * @param {Object} opts - Options
@@ -561,10 +559,10 @@ export class File extends EventEmitter {
     }
 
     /**
-     * Stream file to a media element (video/audio/img)
-     * Uses MediaSource for video/audio, falls back to Blob URL for other types
+     * Stream file to a media element (video/audio/img).
+     * Native media playback uses the ServiceWorker URL when available.
      * 
-     * @deprecated Use renderTo() for video/audio streaming with MediaSource
+     * Use renderTo() to explicitly opt in to the MediaRenderer/MSE path.
      */
     streamTo(elem, cb = () => {}) {
         if (typeof window === 'undefined') {
@@ -572,9 +570,19 @@ export class File extends EventEmitter {
         }
         if (typeof cb !== 'function') cb = () => {};
 
-        // For video/audio that supports MediaSource, use renderTo
-        if (this.supportsMediaSource && window.MediaSource) {
-            return this.renderTo(elem, {}, cb);
+        const mediaType = this.type || '';
+        const isNativeMedia = mediaType.startsWith('audio/') || mediaType.startsWith('video/');
+
+        // Let the browser handle demuxing, codecs, ranges, and seeking.
+        // MSE remains available through the explicit renderTo() method.
+        const client = this._torrent?.client;
+        if (isNativeMedia && client?._server) {
+            const worker = client.serviceWorker || globalThis.navigator?.serviceWorker?.controller;
+            if (worker && (!worker.state || worker.state === 'activated')) {
+                elem.src = this.streamURL;
+                cb(null, elem);
+                return elem;
+            }
         }
 
         // For images or unsupported formats, use Blob URL approach
@@ -588,10 +596,9 @@ export class File extends EventEmitter {
             return null;
         }
 
-        // Fallback: try to use ServiceWorker streaming URL if server exists
-        const client = this._torrent?.client;
+        // Other files may still use the ServiceWorker URL when available.
         if (client?._server) {
-            const worker = client.serviceWorker || (navigator?.serviceWorker?.controller ?? null);
+            const worker = client.serviceWorker || globalThis.navigator?.serviceWorker?.controller;
             if (worker && (!worker.state || worker.state === 'activated')) {
                 elem.src = this.streamURL;
                 cb(null, elem);

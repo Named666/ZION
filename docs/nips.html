@@ -6,9 +6,9 @@
 <header class="top"><a class="brand" href="index.html">ZION / FIELD GUIDE</a><nav aria-label="Documentation"><a href="index.html">Home</a><a href="walkthrough.html">Walkthrough</a><a href="api.html">API reference</a><a href="nips.html">NIP modules</a><a href="relay-lab.html">Live relay lab</a></nav></header>
 <header class="hero"><div class="eyebrow">Modular protocol toolkit · actual exports</div><h1>Every module has a job.</h1><p class="muted">Import an operation from its NIP path, compose it with the unified client, and keep event templates, signer actions, relay publication, and validation as distinct steps. The table below lists source exports. The sections after it show complete workflows for common tasks.</p><nav class="toc"><a href="#import">Import pattern</a><a href="#inventory">Module inventory</a><a href="#encoding">Keys &amp; references</a><a href="#events">Social events</a><a href="#privacy">Private messages</a><a href="#relay">Relay &amp; app workflows</a><a href="#groups">Groups &amp; files</a><a href="#scope">Support notes</a></nav></header>
 <main>
-<section id="import"><h2>Use one operation at a time</h2><pre><code>import { NostrDHT } from '@named666/zion';
-import { readFollows } from '@named666/zion/nip02';
-import { reaction } from '@named666/zion/nip25';
+<section id="import"><h2>Use one operation at a time</h2><pre><code>import { NostrDHT } from 'zion';
+import { readFollows } from 'zion/nip02';
+import { reaction } from 'zion/nip25';
 
 const client = NostrDHT('wss://relay.example', { signer: window.nostr });
 const list = await client.get({ kinds: [3], authors: [authorPubkey] });
@@ -60,26 +60,26 @@ const follows = list.event ? readFollows(list.event) : [];</code></pre><p>An eve
 <tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/99.md">NIP-99</a></td><td><code>nip99</code></td><td>Classified listing template, validation and parsing</td></tr>
 <tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/AD.md">NIP-AD</a></td><td><code>nipad</code></td><td>Web-address validation and lookup helpers</td></tr>
 <tr><td><a href="https://github.com/nostr-protocol/nips/blob/master/B7.md">NIP-B7 / Blossom</a></td><td><code>nipb7</code></td><td>Blob URLs, hashes, authorization templates, HTTP upload/download/list/delete/mirror/report helpers, <code>BlossomClient</code></td></tr>
-</tbody></table><p>Use a subpath such as <code>@named666/zion/nip44</code> for any listed module. The package root also exposes many common modules as namespaces. NIP-05 name resolution is outside the current toolkit scope.</p></section>
-<section id="encoding"><h2>Identifiers, references, and follow lists</h2><div class="grid"><article class="card"><h3>NIP-19 pointers</h3><pre><code>import { nip19 } from '@named666/zion/nip19';
+</tbody></table><p>Use a subpath such as <code>zion/nip44</code> for any listed module. The package root also exposes many common modules as namespaces. NIP-05 name resolution is outside the current toolkit scope.</p></section>
+<section id="encoding"><h2>Identifiers, references, and follow lists</h2><div class="grid"><article class="card"><h3>NIP-19 pointers</h3><pre><code>import { nip19 } from 'zion/nip19';
 
 const nprofile = nip19.nprofileEncode({ pubkey, relays: [relayURL] });
 const nevent = nip19.neventEncode({ id, author: pubkey, kind: 1, relays: [relayURL] });
-const decoded = nip19.decode(nevent);</code></pre><p>Use public pointers such as <code>npub</code>, <code>note</code>, <code>nprofile</code>, <code>nevent</code>, and <code>naddr</code> in shareable UI. Treat <code>nsec</code> as secret material and never display it in a public link.</p></article><article class="card"><h3>NIP-02 and NIP-27</h3><pre><code>import { readFollows } from '@named666/zion/nip02';
-import { parseReferences } from '@named666/zion/references';
+const decoded = nip19.decode(nevent);</code></pre><p>Use public pointers such as <code>npub</code>, <code>note</code>, <code>nprofile</code>, <code>nevent</code>, and <code>naddr</code> in shareable UI. Treat <code>nsec</code> as secret material and never display it in a public link.</p></article><article class="card"><h3>NIP-02 and NIP-27</h3><pre><code>import { readFollows } from 'zion/nip02';
+import { parseReferences } from 'zion/references';
 
 const follows = readFollows(verifiedKind3);
 const mentions = parseReferences(note);</code></pre><p>Run event verification before trusting the author of a replaceable list. Reference parsing decodes inline pointers and indexed event tags; it does not resolve them over the network.</p></article></div></section>
-<section id="events"><h2>Build a social event and publish it</h2><p>Template helpers make the unsigned event explicit. The client delegates signing and sends it to the configured relay(s).</p><pre><code>import { NostrDHT } from '@named666/zion';
-import { reaction } from '@named666/zion/nip25';
+<section id="events"><h2>Build a social event and publish it</h2><p>Template helpers make the unsigned event explicit. The client delegates signing and sends it to the configured relay(s).</p><pre><code>import { NostrDHT } from 'zion';
+import { reaction } from 'zion/nip25';
 
 const client = NostrDHT(relayURL, { signer: window.nostr });
 const signedReaction = await client.publish(reaction(note, '+', relayURL));</code></pre><p>For a delete, repost, channel, badge, file metadata, or listing, inspect that module's function signature and official NIP. Some module functions such as <code>finishReactionEvent</code> accept a raw secret key and sign locally rather than using the configured client signer.</p></section>
-<section id="privacy"><h2>Use encryption and gift wraps</h2><h3>NIP-44 v2 primitives</h3><pre><code>import { getConversationKey, v2 } from '@named666/zion/nip44';
+<section id="privacy"><h2>Use encryption and gift wraps</h2><h3>NIP-44 v2 primitives</h3><pre><code>import { getConversationKey, v2 } from 'zion/nip44';
 
 const key = getConversationKey(secretKey, recipientPubkey);
 const ciphertext = v2.encrypt('Hello, privately.', key);
-const plaintext = v2.decrypt(ciphertext, key);</code></pre><p>This is a cryptographic primitive: the application must hold the correct key and choose the message/event lifecycle. NIP-44 v2 should be preferred for new interoperable encrypted workflows that specify it; NIP-04 remains available for existing data.</p><h3>NIP-17 / NIP-59 gift wrap</h3><pre><code>import { wrapEvent, unwrapEvent } from '@named666/zion/nip59';
+const plaintext = v2.decrypt(ciphertext, key);</code></pre><p>This is a cryptographic primitive: the application must hold the correct key and choose the message/event lifecycle. NIP-44 v2 should be preferred for new interoperable encrypted workflows that specify it; NIP-04 remains available for existing data.</p><h3>NIP-17 / NIP-59 gift wrap</h3><pre><code>import { wrapEvent, unwrapEvent } from 'zion/nip59';
 
 const wrapped = wrapEvent(
   { kind: 14, content: 'Private message', tags: [] },
@@ -88,17 +88,17 @@ const wrapped = wrapEvent(
 );
 const rumor = unwrapEvent(wrapped, recipientSecretKey);</code></pre><p>The helper returns the signed kind-1059 outer event. Publish it as an already-signed event with a relay or pool primitive; passing it back to <code>client.publish</code> would ask the configured signer to create a new event template. For NIP-17-specific message structure and recipient fan-out, use the NIP-17 wrappers and check the required tags for your conversation type.</p></section>
 <section id="relay"><h2>Relay capabilities and application workflows</h2><div class="grid"><article class="card"><h3>NIP-11 relay info</h3><pre><code>const info = await client.getRelayInformation(relayURL);
-console.log(info.supported_nips, info.limitation);</code></pre><p>Fetches relay metadata over HTTP; the relay may omit fields.</p></article><article class="card"><h3>NIP-65 relay preferences</h3><pre><code>import { readRelayList } from '@named666/zion/nip65';
-const { read, write } = readRelayList(verifiedRelayList);</code></pre><p>Parses kind 10002 into read and write WebSocket endpoints.</p></article><article class="card"><h3>NIP-57 zap request</h3><pre><code>import { makeZapRequest } from '@named666/zion/nip57';
+console.log(info.supported_nips, info.limitation);</code></pre><p>Fetches relay metadata over HTTP; the relay may omit fields.</p></article><article class="card"><h3>NIP-65 relay preferences</h3><pre><code>import { readRelayList } from 'zion/nip65';
+const { read, write } = readRelayList(verifiedRelayList);</code></pre><p>Parses kind 10002 into read and write WebSocket endpoints.</p></article><article class="card"><h3>NIP-57 zap request</h3><pre><code>import { makeZapRequest } from 'zion/nip57';
 const request = makeZapRequest({ pubkey, amount: 21000, relays, comment: 'Thanks!' });
-const signed = await client.publish(request);</code></pre><p>Amount is millisatoshis. Endpoint discovery and payment submission remain application responsibilities.</p></article><article class="card"><h3>NIP-98 HTTP auth</h3><pre><code>import { getToken } from '@named666/zion/nip98';
-const token = await getToken(url, 'POST', e => window.nostr.signEvent(e), true, body);</code></pre><p>Creates a signed kind-27235 token; the server must validate signature, timestamp, URL, method, and optional payload binding.</p></article><article class="card"><h3>NIP-47 wallet request</h3><pre><code>import { parseConnectionString, makeNwcRequestEvent } from '@named666/zion/nip47';
+const signed = await client.publish(request);</code></pre><p>Amount is millisatoshis. Endpoint discovery and payment submission remain application responsibilities.</p></article><article class="card"><h3>NIP-98 HTTP auth</h3><pre><code>import { getToken } from 'zion/nip98';
+const token = await getToken(url, 'POST', e => window.nostr.signEvent(e), true, body);</code></pre><p>Creates a signed kind-27235 token; the server must validate signature, timestamp, URL, method, and optional payload binding.</p></article><article class="card"><h3>NIP-47 wallet request</h3><pre><code>import { parseConnectionString, makeNwcRequestEvent } from 'zion/nip47';
 const wallet = parseConnectionString(uri);
-const request = await makeNwcRequestEvent(wallet.pubkey, wallet.secret, invoice);</code></pre><p>Returns a signed NWC request event using the connection's dedicated secret. Publish through a relay pool directly.</p></article><article class="card"><h3>Blossom content</h3><pre><code>import { computeBlobSha256, createUploadAuth, uploadBlob } from '@named666/zion/nipb7';
+const request = await makeNwcRequestEvent(wallet.pubkey, wallet.secret, invoice);</code></pre><p>Returns a signed NWC request event using the connection's dedicated secret. Publish through a relay pool directly.</p></article><article class="card"><h3>Blossom content</h3><pre><code>import { computeBlobSha256, createUploadAuth, uploadBlob } from 'zion/nipb7';
 const hash = await computeBlobSha256(blob);
 const auth = await createUploadAuth(e => window.nostr.signEvent(e), [hash]);
 await uploadBlob(serverURL, blob, { authorization: auth });</code></pre><p>Upload and authorization calls are separate so the app can show signer consent and server result.</p></article></div></section>
-<section id="groups"><h2>Groups, media, and content records</h2><p>NIP-29 exports parsers, validators, event templates, group loading, and metadata subscription helpers for relay-based groups. Start by choosing the group relay and loading a group reference; pass verified group events into parsers before using the results to update access controls.</p><pre><code>import { loadGroupFromCode, parseGroupCode } from '@named666/zion/nip29';
+<section id="groups"><h2>Groups, media, and content records</h2><p>NIP-29 exports parsers, validators, event templates, group loading, and metadata subscription helpers for relay-based groups. Start by choosing the group relay and loading a group reference; pass verified group events into parsers before using the results to update access controls.</p><pre><code>import { loadGroupFromCode, parseGroupCode } from 'zion/nip29';
 
 const reference = parseGroupCode(groupCode);
 if (!reference) throw new Error('Invalid group reference');
@@ -106,3 +106,5 @@ const group = await loadGroupFromCode(pool, groupCode);
 console.log(group.metadata.name, group.admins, group.members);</code></pre><p>NIP-92 extracts media attachment metadata; NIP-94 builds and parses file metadata events; NIP-99 provides classified listing templates and parsers. These events describe content or listings—they do not upload media bytes. For blob storage operations use the Blossom API.</p></section>
 <section id="scope"><h2>Implementation boundaries to account for</h2><table><thead><tr><th>Capability</th><th>What exists</th><th>What your application still owns</th></tr></thead><tbody><tr><td>NIP-05</td><td>Not included.</td><td>Resolve names in an application-specific service if needed.</td></tr><tr><td>NIP-07</td><td>Signer interface consumption through <code>window.nostr</code> or an injected signer.</td><td>Extension detection, permissions, account changes, UI, and fallback policy.</td></tr><tr><td>NIP-46</td><td>Bunker request helpers and a signer client. Profile lookup helper currently returns <code>null</code>.</td><td>End-to-end relay/bunker compatibility and UI lifecycle.</td></tr><tr><td>NIP-77</td><td>Storage vector and message/sync scaffolding.</td><td>Full Negentropy range/fingerprint reconciliation and relay session interoperability are incomplete.</td></tr><tr><td>NIP-45</td><td>Filter and HyperLogLog helper operations.</td><td>The unified client's <code>countMany</code> currently counts REQ results; it does not issue NIP-45 COUNT frames.</td></tr><tr><td>Blossom</td><td>Authorization event templates and HTTP helper methods for the documented operations.</td><td>Server policy, supported operations, user consent, retries, and payment/storage UX.</td></tr><tr><td>Relay pool</td><td>REQ/EVENT handling, duplicate suppression across subscriptions, basic auth, and NIP-01 event verification.</td><td>Relay selection strategy, persistence, cache, retry/backoff, and application-specific trust policy.</td></tr></tbody></table><p>For examples across client lifecycle, file transfer, and streaming, continue to the <a href="walkthrough.html">developer walkthrough</a>. For method signatures outside the examples above, see the <a href="api.html">API reference</a>. Protocol details link to official NIPs throughout this page.</p></section>
 </main><footer class="footer">ZION NIP modules · official specifications linked per operation · <a href="index.html">Documentation home</a></footer></div></body></html>
+
+

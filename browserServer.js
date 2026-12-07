@@ -155,6 +155,12 @@ export function createBrowserServer(opts = {}) {
             // open-ended range with unknown total
             return { start, end: null }
           }
+          if (Number.isFinite(end) && start >= 0 && end < start) {
+            return { unsatisfiable: true }
+          }
+          if (!m[2] && Number.isFinite(total) && start >= total) {
+            return { start, end }
+          }
           if (Number.isFinite(end) && start >= 0 && end >= start && (typeof total !== 'number' || end < total)) return { start, end }
           // if end equals or exceeds total, clamp
           if (Number.isFinite(end) && Number.isFinite(total) && start >= 0 && end >= start && end >= total) return { start, end: total - 1 }
@@ -177,6 +183,14 @@ export function createBrowserServer(opts = {}) {
         range = parseSingleRange(totalLength, rangeHeader)
       }
 
+      if (range && range.unsatisfiable) {
+        headers['Content-Range'] = `bytes */${Number.isFinite(totalLength) ? totalLength : '*'}`
+        headers['Content-Length'] = '0'
+        port.postMessage({ status: 416, headers })
+        port.postMessage(null)
+        return
+      }
+
       // If Range is specified, compute the final end and content-length carefully.
       // Only set Content-Range when we have a concrete end and total.
       let statusForResponse = 200
@@ -192,6 +206,7 @@ export function createBrowserServer(opts = {}) {
             if (range.start >= totalLength) {
               // invalid range: start beyond EOF -> respond 416 Range Not Satisfiable
               headers['Content-Range'] = `bytes */${totalLength}`
+              headers['Content-Length'] = '0'
               port.postMessage({ status: 416, headers })
               port.postMessage(null)
               return

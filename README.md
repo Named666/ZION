@@ -20,7 +20,7 @@ ZION is a modular JavaScript toolkit for Nostr clients and browser peer-to-peer 
 
 NIP entry points live in separate ZION modules. Use the [API reference](https://named666.github.io/ZION/api.html), the [developer walkthrough](https://named666.github.io/ZION/walkthrough.html), and the [NIP module guide](https://named666.github.io/ZION/nips.html). Each module links to its official NIP; the guides distinguish implemented helpers from larger flows that need application integration.
 
-Package entry points include `@named666/zion/nip77`, `@named666/zion/nip47`, and `@named666/zion/references`.
+Package entry points include `zion/nip77`, `zion/nip47`, and `zion/references`.
 
 The data path uses SHA-256 piece digests, 32-byte content identifiers, kind-30600 announcements, signed kind-21600 signaling events, and the WIRE protocol over WebRTC. The 64-hex `urn:btih` magnet form is ZION-specific; it is not a standard BitTorrent v1 info hash.
 
