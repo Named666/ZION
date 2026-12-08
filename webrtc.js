@@ -379,6 +379,16 @@ export class WebRTCManager {
 
     _setupConnectionEvents(npub, pc, dc = null, label = 'nostr') {
         npub = normKey(npub);
+        const teardown = state => {
+            if (pc.__stale || pc.__teardownStarted) return;
+            pc.__teardownStarted = true;
+            if (pc.__disconnectTimer) {
+                clearTimeout(pc.__disconnectTimer);
+                pc.__disconnectTimer = null;
+            }
+            this._teardownConnection(npub, pc, dc, label, state);
+            this.onConnectionStateChange?.(npub, state);
+        };
         pc.onconnectionstatechange = () => {
             // Stale (replaced) connections must never tear down the shared
             // peer state - a newer pc may already be active under this key.
@@ -395,8 +405,7 @@ export class WebRTCManager {
                         pc.__disconnectTimer = null;
                         if (pc.__stale) return;
                         if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-                            this._teardownConnection(npub, pc, dc, label, pc.connectionState);
-                            this.onConnectionStateChange?.(npub, pc.connectionState);
+                            teardown(pc.connectionState);
                         }
                     }, 2000);
                     return;
@@ -405,7 +414,7 @@ export class WebRTCManager {
                     clearTimeout(pc.__disconnectTimer);
                     pc.__disconnectTimer = null;
                 }
-                this._teardownConnection(npub, pc, dc, label, pc.connectionState);
+                teardown(pc.connectionState);
             } else {
                 // Recovered from a transient disconnect - cancel the teardown.
                 if (pc.__disconnectTimer) {
@@ -433,26 +442,12 @@ export class WebRTCManager {
             dc.onclose = () => {
                 if (pc.__stale || this.dataChannels.get(npub)?.get(label) !== dc) return;
                 devlog('[WebRTC] DataChannel closed for', npub, label);
-                const labelMap = this.dataChannels.get(npub);
-                if (labelMap) {
-                    labelMap.delete(label);
-                    if (labelMap.size === 0) {
-                        this.dataChannels.delete(npub);
-                    }
-                }
-                if (this.onConnectionStateChange) this.onConnectionStateChange(npub, 'disconnected');
+                teardown('disconnected');
             };
             dc.onerror = (error) => {
                 if (pc.__stale || this.dataChannels.get(npub)?.get(label) !== dc) return;
                 console.error('[WebRTC] DataChannel error for', npub, label, error);
-                const labelMap = this.dataChannels.get(npub);
-                if (labelMap) {
-                    labelMap.delete(label);
-                    if (labelMap.size === 0) {
-                        this.dataChannels.delete(npub);
-                    }
-                }
-                if (this.onConnectionStateChange) this.onConnectionStateChange(npub, 'failed');
+                teardown('failed');
             };
         }
     }
@@ -470,12 +465,18 @@ export class WebRTCManager {
         }
         const labelMap = this.dataChannels.get(npub);
         if (labelMap) {
-            if (dc) labelMap.delete(label);
-            else labelMap.clear();
+            // A peer PC represents the whole peer connection. Remove all its
+            // channels so a reconnect cannot find and reuse a sibling channel
+            // tied to this closed PC.
+            labelMap.clear();
             if (labelMap.size === 0) this.dataChannels.delete(npub);
         }
+        pc.__stale = true;
         if (dc && dc.readyState !== 'closed') {
             try { dc.close(); } catch {}
+        }
+        if (pc.connectionState !== 'closed') {
+            try { pc.close(); } catch {}
         }
     }
 

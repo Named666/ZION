@@ -118,11 +118,30 @@ export const decode = nip19.decode;
 export const npubEncode = nip19.npubEncode;
 export const nsecEncode = nip19.nsecEncode;
 export const noteEncode = nip19.noteEncode;
+export const noteDecode = value => {
+    const decoded = nip19.decode(value);
+    if (decoded.type !== 'note') throw new TypeError('Expected a note identifier');
+    return decoded.data;
+};
+export const npubDecode = value => {
+    const decoded = nip19.decode(value);
+    if (decoded.type !== 'npub') throw new TypeError('Expected a public key identifier');
+    return decoded.data;
+};
+export const profileDecode = value => {
+    const decoded = nip19.decode(value);
+    if (decoded.type === 'npub') return { pubkey: decoded.data, relays: [] };
+    if (decoded.type === 'nprofile') return decoded.data;
+    throw new TypeError('Expected an npub or nprofile identifier');
+};
 export function encodeBytes(prefix, bytes) {
     if (typeof prefix !== 'string' || !(bytes instanceof Uint8Array)) throw new TypeError('Expected bech32 prefix and bytes');
     return bech32.encode(prefix, bech32.toWords(bytes), Bech32MaxSize);
 }
 export function decodeNostrURI(value) {
-    try { return nip19.decode(typeof value === 'string' && value.startsWith('nostr:') ? value.slice(6) : value); }
+    if (typeof value !== 'string') return { type: 'invalid', data: null };
+    const match = /^nostr:((?:npub|nprofile|note|nevent|naddr)1[023456789acdefghjklmnpqrstuvwxyz]+)$/i.exec(value);
+    if (!match) return { type: 'invalid', data: null };
+    try { return nip19.decode(match[1].toLowerCase()); }
     catch { return { type: 'invalid', data: null }; }
 }
