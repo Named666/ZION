@@ -25,7 +25,7 @@ export async function queryProfile(identifier, { fetch: fetcher = globalThis.fet
   if (typeof fetcher !== 'function') throw new Error('Fetch is unavailable');
   const { local, domain } = parseIdentifier(identifier);
   const response = await fetcher(`https://${domain}/.well-known/nostr.json?name=${encodeURIComponent(local)}`, {
-    headers: { Accept: 'application/nostr+json, application/json' }, signal,
+    headers: { Accept: 'application/nostr+json, application/json' }, redirect: 'error', signal,
   });
   if (!response.ok) throw new Error(`NIP-05 lookup failed (${response.status})`);
   const data = await response.json();

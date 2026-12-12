@@ -5,7 +5,7 @@ import { DHT } from './dht.js';
 export { DHT };
 export { WebRTCManager } from './webrtc.js';
 export { File } from './file.js';
-export { createTorrent, parseMagnet, createRoom } from './magnet.js';
+export { createTorrent, parseMagnet, parseTorrentMagnet, torrentMagnet, createRoom } from './magnet.js';
 export { Wire, WIRE_MSG } from './wire.js';
 export { RoutingTable } from './routing.js';
 export { toBase64Url, fromBase64Url, toBuffer, fromHex, toHex, devlog, bencode, bdecode } from './utils.js';

@@ -9,6 +9,54 @@ export function parseMagnet(magnetUrl) {
   } catch { return null; }
 }
 
+
+// NIP-NT still uses a SHA-256 xt. Only the optional WebSocket trackers and
+// publisher hint affect discovery. Never forward credentials or local endpoints.
+export function publicRelay(value) {
+  if (typeof value !== 'string' || value.length > 512) return null;
+  try {
+    const url = new URL(value);
+    if (!['wss:', 'ws:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
+    const host = url.hostname.replace(/\.$/, '');
+    if (/^(?:localhost|0\.|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[(?:::|f[cd]|fe[89ab]))/i.test(host)
+        || /\.(?:localhost|local|internal|lan)$/i.test(host)) return null;
+    return url.href.replace(/\/$/, '');
+  } catch { return null; }
+}
+
+export function relayHints(values) {
+  const urls = new Set();
+  for (const value of values) {
+    const url = publicRelay(value);
+    if (url) urls.add(url);
+    if (urls.size === 4) break;
+  }
+  return [...urls];
+}
+
+export function parseTorrentMagnet(input) {
+  if (typeof input !== 'string') return null;
+  const value = input.trim();
+  if (/^[0-9a-f]{64}$/i.test(value)) return { hash: value.toLowerCase(), relays: [] };
+  const hash = parseMagnet(value);
+  if (!hash) return null;
+  const params = new URL(value).searchParams;
+  const key = params.get('pubkey');
+  return {
+    hash, relays: relayHints([...params.getAll('tr'), ...params.getAll('relay')]),
+    author: /^[0-9a-f]{64}$/i.test(key || '') ? key.toLowerCase() : undefined
+  };
+}
+
+export function torrentMagnet(hash, { name, author, relays = [] } = {}) {
+  if (!/^[0-9a-f]{64}$/i.test(hash)) throw new TypeError('Expected a SHA-256 infohash');
+  let link = 'magnet:?xt=urn:btih:' + hash.toLowerCase();
+  if (name && name !== hash) link += '&dn=' + encodeURIComponent(name);
+  for (const url of relayHints(relays)) link += '&tr=' + encodeURIComponent(url);
+  if (/^[0-9a-f]{64}$/i.test(author || '')) link += '&pubkey=' + author.toLowerCase();
+  return link;
+}
+
 // Minimal B‑encode serializer
 // Full B‑encode serializer (returns string; we encode to Uint8Array below)
 import { bencode } from './utils.js';

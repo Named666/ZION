@@ -64,13 +64,13 @@ export class WebRTCManager {
         return dc;
     }
 
-    async createOfferBundle(label = 'nostr', onCandidate) {
+    async createOfferBundle(label = 'nostr', onCandidate, peer) {
         const pc = new RTCPeerConnection({
             iceServers: this.iceServers,
             iceCandidatePoolSize: this.iceCandidatePoolSize
         });
         const dc = pc.createDataChannel(label);
-        const tempKey = '__pending_offer__';
+        const tempKey = peer || '__pending_offer__';
         const candidates = [];
         devlog('[WebRTC] createOfferBundle: created pc', pc.__id = 'pc-' + Math.random().toString(36).slice(2, 8), 'label:', label);
 

@@ -71,6 +71,7 @@ function readPointer(type, bytes) {
         if (!field || (size !== undefined && field.length !== size)) throw new Error('Invalid pointer field ' + tag);
         return field;
     }
+    if (type === 'nrelay') return reader.decode(first(0));
     const relays = (fields.get(1) || []).map(field => reader.decode(field));
     if (type === 'nprofile') return { pubkey: hex(first(0, 32)), relays };
     const data = type === 'nevent'
@@ -93,7 +94,7 @@ export const nip19 = {
     noteEncode: value => encode('note', value),
     decode(value) {
         const { prefix, words } = bech32.decode(value, 5000);
-        if (['nprofile', 'nevent', 'naddr'].includes(prefix)) {
+        if (['nprofile', 'nevent', 'naddr', 'nrelay'].includes(prefix)) {
             return { type: prefix, data: readPointer(prefix, Uint8Array.from(bech32.fromWords(words))) };
         }
         if (!['npub', 'nsec', 'note'].includes(prefix)) throw new Error('Unsupported NIP-19 type');

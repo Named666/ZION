@@ -10,7 +10,9 @@ export function matchFilter(filter, event) {
     }
     if (filter.since && event.created_at < filter.since) return false;
     if (filter.until && event.created_at > filter.until) return false;
-    if (filter.search && !event.content.toLocaleLowerCase().includes(filter.search.toLocaleLowerCase())) return false;
+    // NIP-50 search algorithms belong to the relay. A literal substring check
+    // here would discard valid ranked, tokenized, or extension-based results.
+    // Applications can verify precision when querying unknown relays.
     return true;
 }
 export function matchFilters(filters, event) { return filters.some(filter => matchFilter(filter, event)); }

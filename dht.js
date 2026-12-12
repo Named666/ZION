@@ -8,7 +8,8 @@ import { RoutingTable } from './routing.js';
 import { Wire } from './wire.js';
 import { devlog, toHex } from './utils.js';
 import { Torrent } from './torrent.js';
-import { createTorrent, parseMagnet } from './magnet.js';
+import { createTorrent, parseTorrentMagnet } from './magnet.js';
+import { TorrentRoutes } from './torrent-routes.js';
 import { Relay, SimplePool, compareEvents, verifyEvent, nip19 } from './tools.js';
 import {
     createPing,
@@ -77,8 +78,11 @@ export class DHT extends EventEmitter {
 
         this.on('connection', ({ peer }) => {
             const protocols = this.getPeerProtocols(peer);
+            const topic = this.sessions.get(this.sessionByPeer.get(peer))?.topic;
             for (const torrent of this.torrents.values()) {
-                torrent.attachPeer(peer, protocols);
+                if (!topic || topic === torrent.info_hash || this.routes.topics.get(torrent.info_hash)?.sources.has(peer)) {
+                    torrent.attachPeer(peer, protocols);
+                }
             }
         });
 
@@ -93,7 +97,7 @@ export class DHT extends EventEmitter {
         // Subscriptions & network state
         this._subscriptions = [];
         this._announcementSubs = new Map(); // identifier => subscription
-        this._signalingSub = null;
+        this.routes = new TorrentRoutes(this);
         this._ownAnnouncementSub = null; // subscription to our own kind-30600 announcements
         this.relay = null; // Single Relay instance if applicable
         this.pool = null;  // SimplePool instance if using pool / multiple relays
@@ -161,6 +165,12 @@ export class DHT extends EventEmitter {
     _subscribeToRelayEvents() {
         if (this._destroyed) return;
         this.subscribeSignaling();
+        for (const topic of this.routes.topics.values()) this.routes.extendAnnouncement(topic);
+        if (this._ownAnnouncementSub) {
+            this._ownAnnouncementSub.close?.();
+            this._subscriptions = this._subscriptions.filter(sub => sub !== this._ownAnnouncementSub);
+            this._ownAnnouncementSub = null;
+        }
         this._subscribeOwnAnnouncements();
     }
 
@@ -267,80 +277,46 @@ export class DHT extends EventEmitter {
      * Kinds: 21600 (ping), 21601 (pong), 21602 (connect-request), 21603 (offer), 21604 (answer), 21605 (candidate)
      */
     subscribeSignaling() {
-        const pubkey = this._getPubkeyHex();
-        if (!pubkey) {
-            devlog('[DHT] Cannot subscribe to signaling: missing pubkey');
-            return null;
-        }
-
-        // Close any prior signaling subscriptions before creating a new one
-        if (this._signalingSub) {
-            try {
-                if (typeof this._signalingSub.close === 'function') this._signalingSub.close();
-                else if (typeof this._signalingSub.unsub === 'function') this._signalingSub.unsub();
-            } catch (e) {}
-            const idx = this._subscriptions.indexOf(this._signalingSub);
-            if (idx !== -1) this._subscriptions.splice(idx, 1);
-            this._signalingSub = null;
-        }
-
-        const filter = {
-            kinds: [21600],
-            '#p': [pubkey]
-        };
-
-        devlog('[DHT] subscribeSignaling pubkey:', pubkey.slice(0, 8), 'via', this.pool ? 'pool' : 'relay', this.relays, 'filter:', JSON.stringify(filter));
-
-        const eventHandler = (event) => this.handleSignalingEvent(event);
-        const eoseHandler = () => devlog('[DHT] Signaling subscription EOSE');
-
-        try {
-            if (this.pool && typeof this.pool.subscribeMany === 'function' && this.relays.length > 0) {
-                const sub = this.pool.subscribeMany(this.relays, [filter], {
-                    onevent: eventHandler,
-                    oneose: eoseHandler
-                });
-                this._signalingSub = sub;
-                this._subscriptions.push(sub);
-                return sub;
-            } else if (this.relay && typeof this.relay.subscribe === 'function') {
-                const sub = this.relay.subscribe([filter], {
-                    onevent: eventHandler,
-                    oneose: eoseHandler
-                });
-                this._signalingSub = sub;
-                this._subscriptions.push(sub);
-                return sub;
-            }
-        } catch (err) {
-            console.error('[DHT] Failed to subscribe to signaling:', err);
-            return null;
-        }
-        return null;
+        if (!this._getPubkeyHex()) return null;
+        this.routes.sync();
+        return this.routes.signals;
     }
 
-    /**
-     * Handle incoming NIP-AC signaling events
-     * @param {object} event - Nostr event
-     */
-    async handleSignalingEvent(event) {
-        if (!event || !event.kind) {
-            devlog('[DHT] handleSignalingEvent: null/unknown event', event);
-            return;
-        }
+    async handleSignalingEvent(event, source) {
+        if (this._destroyed || event?.kind !== 21600 || !verifyEvent(event)) return;
         const senderPubkey = event.pubkey;
-        if (senderPubkey === this._getPubkeyHex()) {
-            devlog('[DHT] Ignoring own event kind', event.kind, 'id', event.id?.slice(0, 8));
-            return;
+        const me = this._getPubkeyHex();
+        const tags = name => event.tags.filter(t => t[0] === name);
+        const recipients = tags('p'), ops = tags('op'), refs = tags('e');
+        if (senderPubkey === me || recipients.length !== 1 || recipients[0][1] !== me || ops.length !== 1) return;
+        const op = ops[0][1];
+        if (!['connect', 'ping', 'pong', 'offer', 'answer', 'candidate'].includes(op)) return;
+        if (['connect', 'ping', 'pong'].includes(op) && event.content !== '') return;
+        if (op === 'connect' || op === 'ping') {
+            if (refs.length) return;
+            const topics = tags('d');
+            if (topics.length && (topics.length !== 1 || !/^[0-9a-f]{64}$/.test(topics[0][1]))) return;
+        } else {
+            if (refs.length !== 1 || !/^[0-9a-f]{64}$/.test(refs[0][1])) return;
+            if (op !== 'pong') {
+                const session = this.sessions.get(refs[0][1]);
+                if (session?.peerNpub !== senderPubkey || this.sessionByPeer.get(senderPubkey) !== refs[0][1]) return;
+                if (op === 'offer' && session.role !== 'requester') return;
+                if (op === 'answer' && session.role !== 'responder') return;
+            }
         }
-
-        devlog('[DHT] Received NIP-AC event kind', event.kind, 'from', senderPubkey.slice(0, 8), 'id', event.id?.slice(0, 8), 'tags', JSON.stringify(event.tags), 'contentLen', event.content?.length);
+        // One signal can arrive from several relays. Process a connect exactly
+        // once, and answer through the same relay on which it arrived.
+        if (this.routes.seen.has(event.id)) return;
+        this.routes.seen.add(event.id);
+        if (this.routes.seen.size > 1024) this.routes.seen.delete(this.routes.seen.values().next().value);
+        if (source && (op === 'connect' || op === 'offer' || op === 'ping')) {
+            this.routes.incoming.set(senderPubkey, source);
+            if (this.routes.incoming.size > 512) this.routes.incoming.delete(this.routes.incoming.keys().next().value);
+        }
 
         try {
-            switch (event.kind === 21600 ? event.tags?.find(tag => tag[0] === "op")?.[1] : event.kind) {
-                case 5: // NIP-09 deletion request (retraction of an announcement)
-                    this._handleDeletionRequest(event);
-                    break;
+            switch (op) {
                 case "ping": // ping
                     await this._handlePing(event);
                     break;
@@ -376,7 +352,9 @@ export class DHT extends EventEmitter {
      * @returns {Promise<boolean>}
      */
     async connectPeer(peerPubkey, topic = '') {
+        const tracked = this.routes.topics.get(topic);
         await this._ensureIdentity();
+        if (this._destroyed || (tracked && this.routes.topics.get(topic) !== tracked)) return false;
         const peerHex = this._normalizePubkeyHex(peerPubkey);
         if (!peerHex || peerHex === this._getPubkeyHex()) {
             devlog('[DHT] connectPeer: skipped (empty or self):', peerPubkey);
@@ -430,38 +408,33 @@ export class DHT extends EventEmitter {
             tags,
             op: 'connect'
         });
-        const signedReq = await this._signAndPublish(connectReqTemplate);
-        if (!signedReq) {
-            devlog('[DHT] connectPeer: sign/publish of connect-request FAILED to', peerHex.slice(0, 8));
-            this._setPeerConnectionState(peerHex, 'disconnected');
-            return false;
-        }
-
-        const sessionId = signedReq.id;
-        this.sessions.set(sessionId, {
-            sessionId,
-            peerNpub: peerHex,
-            role: 'requester',
-            state: 'connecting',
-            createdAt: Date.now()
-        });
-        this.sessionByPeer.set(peerHex, sessionId);
-
-        devlog('[DHT] Sent connect-request session', sessionId, 'to', peerHex.slice(0, 8));
-        // Arm a connection-timeout: if no data channel opens within 6s,
-        // mark the attempt failed so the reconnect backoff can re-dial.
-        if (!this._connectTimers) this._connectTimers = new Map();
-        const oldTimer = this._connectTimers.get(peerHex);
-        if (oldTimer) clearTimeout(oldTimer);
-        this._connectTimers.set(peerHex, setTimeout(() => {
-            this._connectTimers.delete(peerHex);
-            const peer = this.peers.get(peerHex);
-            if (peer?.connectionState !== 'connected' && !this._destroyed) {
-                devlog('[DHT] connectPeer: timed out waiting for connection to', peerHex.slice(0, 8));
+        // An offer can beat the relay OK. Install the requester session before
+        // the first publish and start the deadline independently of its ACK.
+        const signedReq = await this._signAndPublish(connectReqTemplate, false, request => {
+            if (this._destroyed || this._retractedPeers.get(peerHex)?.has(topic) ||
+                (topic && this._dialTopics.get(peerHex) !== topic)) return false;
+            const sessionId = request.id;
+            this.sessions.set(sessionId, {
+                sessionId, topic, peerNpub: peerHex, role: 'requester', state: 'connecting',
+                createdAt: Date.now(), request, sent: new Set()
+            });
+            this.sessionByPeer.set(peerHex, sessionId);
+            this._connectTimers ??= new Map();
+            clearTimeout(this._connectTimers.get(peerHex));
+            this._connectTimers.set(peerHex, setTimeout(() => {
+                this._connectTimers.delete(peerHex);
+                if (this._destroyed || this.sessionByPeer.get(peerHex) !== sessionId) return;
+                this._cancelDial(peerHex, false);
                 this._setPeerConnectionState(peerHex, 'failed');
                 this._scheduleReconnect(peerHex);
+            }, 6000));
+        });
+        if (!signedReq) {
+            if (!this._connectTimers?.has(peerHex) && this.peers.get(peerHex)?.connectionState === 'connecting') {
+                this._setPeerConnectionState(peerHex, 'disconnected');
             }
-        }, 6000));
+            return false;
+        }
         return true;
     }
 
@@ -485,6 +458,8 @@ export class DHT extends EventEmitter {
         const myPubkey = this._getPubkeyHex();
         if (!myPubkey) return null;
 
+        const topic = this.routes.topics.get(id);
+        if (topic) this.routes.watch(topic, myPubkey);
         const torrent = this.torrents.get(id);
         const metadata = { name: torrent?.name, size: torrent?.length, plen: torrent?.pieceLength, ...opts };
         const eventTemplate = createAnnouncement(myPubkey, id, Math.floor(Date.now() / 1000), metadata);
@@ -520,6 +495,7 @@ export class DHT extends EventEmitter {
             : currentAtStart;
 
         // 1. Close and remove the announcement discovery subscription
+        const published = [...this.routes?.topics.get(identifier)?.published || []];
         this.unsubscribeAnnouncements(identifier);
 
         // 2. Remove from active tracked torrents
@@ -543,7 +519,7 @@ export class DHT extends EventEmitter {
         });
 
         devlog('[DHT] Publishing NIP-09 deletion request for identifier', identifier, delTemplate);
-        const signed = await this._signAndPublish(delTemplate);
+        const signed = await this._signAndPublish(delTemplate, false, null, published);
         if (signed) {
             const currentAnnouncement = this.myAnnouncements.get(identifier);
             const targetStillCurrent = targetRecord
@@ -568,16 +544,10 @@ export class DHT extends EventEmitter {
      */
     async add(magnetUri, opts = {}) {
         await this._ensureIdentity();
-        let info_hash = magnetUri;
-        let magnet = null;
-
-        if (typeof magnetUri === 'string' && magnetUri.startsWith('magnet:')) {
-            magnet = magnetUri;
-            info_hash = parseMagnet(magnetUri);
-            if (!info_hash) {
-                throw new Error('Invalid magnet link: xt=urn:btih:... is required');
-            }
-        }
+        const parsed = parseTorrentMagnet(magnetUri);
+        if (!parsed) throw new Error('Expected a SHA-256 infohash or a Nostr torrent magnet');
+        const { hash: info_hash, author, relays } = parsed;
+        const magnet = /^magnet:/i.test(magnetUri.trim()) ? magnetUri.trim() : null;
 
         // Re-attach to an already-tracked live torrent instead of replacing it.
         // Re-adding the same magnet (e.g. navigating away from the Torrents page
@@ -586,6 +556,7 @@ export class DHT extends EventEmitter {
         // making progress appear stuck at 0%.
         const existing = this.torrents.get(info_hash);
         if (existing && !existing.destroyed) {
+            this.discoverPeers(info_hash, { relays, author });
             devlog('[DHT] add: torrent already tracked, re-attaching:', info_hash.slice(0, 12));
             this._attachExistingPeers(existing);
             return existing;
@@ -602,7 +573,7 @@ export class DHT extends EventEmitter {
 
         // Discover peers on Nostr DHT who announced this info_hash
         devlog('[DHT] add torrent: discovering peers for info_hash:', info_hash);
-        this.discoverPeers(info_hash, { autoConnect: true });
+        this.discoverPeers(info_hash, { relays, author });
 
         // If we already have live peers (e.g. a stale advert dialed us before
         // the user pasted the magnet), attach them now so the download starts
@@ -623,6 +594,9 @@ export class DHT extends EventEmitter {
         if (!torrent) return;
         for (const [peerHex, peer] of this.peers) {
             if (peer.connectionState !== 'connected') continue;
+            const session = this.sessions.get(this.sessionByPeer.get(peerHex));
+            if (session?.topic && session.topic !== torrent.info_hash &&
+                !this.routes.topics.get(torrent.info_hash)?.sources.has(peerHex)) continue;
             try {
                 torrent.attachPeer(peerHex, this.getPeerProtocols(peerHex));
             } catch (err) {
@@ -681,6 +655,7 @@ export class DHT extends EventEmitter {
 
         // Announce on Nostr DHT (kind 30600)
         await this.announce(info_hash);
+        torrent.magnet = this.magnetLink(info_hash);
 
         // Attach any already-connected peers (e.g. from a previous session)
         this._attachExistingPeers(torrent);
@@ -711,6 +686,13 @@ export class DHT extends EventEmitter {
         }
 
         try {
+            // A downloader that never advertised this hash has nothing to
+            // retract. Avoid publishing its download history as deletion tags.
+            if (!this.myAnnouncements.has(info_hash) && !this.routes.topics.get(info_hash)?.advert) {
+                this.unsubscribeAnnouncements(info_hash);
+                this.torrents.delete(info_hash);
+                return null;
+            }
             const result = await this.unannounce(info_hash, reason);
             devlog('[DHT] Unannounced and published NIP-09 deletion request for:', info_hash);
             return result;
@@ -767,7 +749,7 @@ export class DHT extends EventEmitter {
                 } catch {}
             }
             this._announcementSubs?.clear?.();
-            this._signalingSub = null;
+            this.routes?.close();
             if (this._ownAnnouncementSub) {
                 try {
                     if (typeof this._ownAnnouncementSub.close === 'function') this._ownAnnouncementSub.close();
@@ -837,97 +819,14 @@ export class DHT extends EventEmitter {
      * @param {object} [opts] - Options: { autoConnect: true }
      */
     discoverPeers(identifier, opts = {}) {
-        if (!identifier) return null;
-        if (this._announcementSubs.has(identifier)) {
-            return this._announcementSubs.get(identifier);
-        }
+        if (!identifier || this._destroyed) return null;
+        const sub = this.routes.track(identifier, opts);
+        this._announcementSubs.set(identifier, sub);
+        return sub;
+    }
 
-        const autoConnect = opts.autoConnect !== false;
-        const filter = {
-            kinds: [30600, 5],
-            '#d': [identifier]
-        };
-
-        const handleAnnouncement = (event) => {
-            const peerPubkey = event.pubkey;
-            if (!peerPubkey || peerPubkey === this._getPubkeyHex()) return; // Ignore own announcements
-
-            // A kind-5 deletion request for this identifier means the peer no
-            // longer holds it — record that and stop dialing them for it.
-            if (event.kind === 5) {
-                this._handleDeletionRequest(event);
-                return;
-            }
-
-            devlog('[DHT] Discovered peer', peerPubkey.slice(0, 8), 'for identifier', identifier);
-
-            // Record peer in DHT / cache
-            this.reactiveCacheUpdate({
-                npub: peerPubkey,
-                identifier,
-                lastSeen: Date.now(),
-                latency: null
-            });
-
-            this.emit('discoveredPeer', { peer: peerPubkey, identifier, event });
-
-            // Automatically attempt WebRTC handshake if configured and not already connected/connecting.
-            // Pass the identifier so the responder can info_hash-gate the dial
-            // and reject stale adverts for content we no longer hold.
-            if (autoConnect) {
-                const peer = this.peers.get(peerPubkey);
-                if (!peer || peer.connectionState === 'disconnected') {
-                    this.connectPeer(peerPubkey, identifier).catch(err => {
-                        devlog('[DHT] Auto-connect to discovered peer failed:', peerPubkey.slice(0, 8), err);
-                    });
-                } else if (peer.connectionState === 'connected') {
-                    // Already connected — attach the torrent (if any) so the
-                    // wire protocol can start requesting pieces from this peer.
-                    const torrent = this.torrents.get(identifier);
-                    if (torrent) {
-                        try { torrent.attachPeer(peerPubkey, this.getPeerProtocols(peerPubkey)); } catch {}
-                    }
-                }
-            }
-        };
-
-        const executeSub = () => {
-            if (this._announcementSubs.has(identifier)) return this._announcementSubs.get(identifier);
-            try {
-                let sub = null;
-                if (this.pool && typeof this.pool.subscribeMany === 'function' && this.relays.length > 0) {
-                    sub = this.pool.subscribeMany(this.relays, [filter], {
-                        onevent: handleAnnouncement,
-                        oneose: () => devlog('[DHT] Announcement discovery EOSE for', identifier)
-                    });
-                } else if (this.relay && typeof this.relay.subscribe === 'function') {
-                    sub = this.relay.subscribe([filter], {
-                        onevent: handleAnnouncement,
-                        oneose: () => devlog('[DHT] Announcement discovery EOSE for', identifier)
-                    });
-                }
-
-                if (sub) {
-                    this._announcementSubs.set(identifier, sub);
-                    this._subscriptions.push(sub);
-                }
-                return sub;
-            } catch (err) {
-                console.error('[DHT] Failed to subscribe to announcements for identifier:', identifier, err);
-                return null;
-            }
-        };
-
-        if (this.pool || (this.relay && this.relay.status === 1)) {
-            return executeSub();
-        } else if (this._relayReadyPromise) {
-            this._relayReadyPromise.then(() => {
-                executeSub();
-            }).catch(() => {});
-            return null;
-        }
-
-        return executeSub();
+    magnetLink(identifier) {
+        return this.routes.magnet(identifier);
     }
 
     /**
@@ -1066,7 +965,10 @@ export class DHT extends EventEmitter {
     _scheduleReconnect(peerHex) {
         if (this._destroyed || !peerHex) return;
         if (peerHex === this._getPubkeyHex()) return;
+        const target = this._dialTopics.get(peerHex);
+        if (target && this._retractedPeers?.get(peerHex)?.has(target)) return;
         if (this._reconnectTimers?.has(peerHex)) return;
+        this.routes?.release(peerHex);
         const prevDelay = this._reconnectAttempts?.get(peerHex) || 0;
         const delay = Math.min(prevDelay ? prevDelay * 2 : 500, 10000);
         if (!this._reconnectAttempts) this._reconnectAttempts = new Map();
@@ -1080,6 +982,8 @@ export class DHT extends EventEmitter {
             // Re-dial with the same topic (info_hash) we originally used, so
             // the responder's info_hash gate can keep rejecting stale adverts.
             const topic = this._dialTopics.get(peerHex) || '';
+            const tracked = this.routes?.topics.get(topic);
+            if (tracked) return this.routes.enqueue(tracked, peerHex);
             this.connectPeer(peerHex, topic).catch(err => {
                 devlog('[DHT] Reconnect to', peerHex.slice(0, 8), 'failed:', err?.message);
             });
@@ -1100,6 +1004,27 @@ export class DHT extends EventEmitter {
             this._reconnectTimers.delete(peerHex);
         }
         this._reconnectAttempts?.delete(peerHex);
+    }
+
+    _cancelDial(peer, resetBackoff = true) {
+        if (resetBackoff) this._clearReconnect(peer);
+        clearTimeout(this._connectTimers?.get(peer));
+        this._connectTimers?.delete(peer);
+        const id = this.sessionByPeer.get(peer);
+        if (this.sessions.get(id)?.state === 'connected') return;
+        this.sessionByPeer.delete(peer);
+        this.sessions.delete(id);
+        this.wrtc.pendingCandidates.delete(peer);
+        const pc = this.wrtc.activeConnections.get(peer);
+        if (pc) {
+            pc.__stale = true;
+            pc.close();
+            this.wrtc.activeConnections.delete(peer);
+            this.wrtc.dataChannels.delete(peer);
+        }
+        if (this.peers.get(peer)?.connectionState === 'connecting') {
+            this._setPeerConnectionState(peer, 'disconnected');
+        }
     }
 
     // --- Private Signaling Handlers ---
@@ -1386,64 +1311,24 @@ export class DHT extends EventEmitter {
                 devlog('[DHT] Glare: ignoring incoming connect-request from', requesterPubkey.slice(0, 8), 'keeping our outgoing session', existingSessionId?.slice?.(0, 8));
                 return;
             }
-            // We lose the tie-break: abandon our outgoing session, accept theirs.
-            devlog('[DHT] Glare: abandoning our outgoing session', existingSessionId?.slice?.(0, 8), 'accepting incoming from', requesterPubkey.slice(0, 8));
-            try {
-                this.sessions.delete(existingSessionId);
-                // Drop our orphaned offer-side pc if it exists so the
-                // responder pc below doesn't collide on the same peer key.
-                const orphanPc = this.wrtc?.activeConnections?.get(requesterPubkey);
-                if (orphanPc && orphanPc.__glareOrphan !== false) {
-                    try { orphanPc.close(); } catch {}
-                    this.wrtc.activeConnections.delete(requesterPubkey);
-                    this.wrtc.dataChannels.delete(requesterPubkey);
-                }
-            } catch {}
         }
 
         devlog('[DHT] Responding to connect-request from', requesterPubkey.slice(0, 8), 'session', sessionId);
 
-        // If content already contains an SDP offer, respond directly with answer
-        if (event.content && event.content.trim().length > 0) {
-            devlog('[DHT] connect-request carries inline SDP offer, answering directly');
-            this._setPeerConnectionState(requesterPubkey, 'connecting');
-            this.sessions.set(sessionId, {
-                sessionId,
-                peerNpub: requesterPubkey,
-                role: 'responder',
-                state: 'connecting',
-                createdAt: Date.now()
-            });
-            this.sessionByPeer.set(requesterPubkey, sessionId);
-            try {
-                const offerData = JSON.parse(event.content);
-                await this._processOfferAndSendAnswer(requesterPubkey, sessionId, offerData);
-                return;
-            } catch (e) {
-                devlog('[DHT] connect-request content is not JSON SDP, falling back to offer flow');
-            }
-        }
-
+        if (existingSessionId) this._cancelDial(requesterPubkey);
         this._setPeerConnectionState(requesterPubkey, 'connecting');
-
+        if (topic) this._dialTopics.set(requesterPubkey, topic);
         this.sessions.set(sessionId, {
-            sessionId,
-            peerNpub: requesterPubkey,
-            role: 'responder',
-            state: 'connecting',
-            createdAt: Date.now()
+            sessionId, topic, peerNpub: requesterPubkey, role: 'responder',
+            state: 'connecting', createdAt: Date.now()
         });
         this.sessionByPeer.set(requesterPubkey, sessionId);
 
-        // Otherwise, responder creates and publishes offer (kind 21603).
-        // NOTE: do NOT pre-register the pending pc under requesterPubkey here.
-        // receiveAnswer() relocates the '__pending_offer__' pc + datachannel to the
-        // requester's key when the answer arrives; pre-registering broke that remap
-        // (the data channel stayed keyed under '__pending_offer__' and onDataChannel
-        // fired with the wrong peer id).
-        devlog('[DHT] Creating responder-side offer bundle for', requesterPubkey.slice(0, 8));
+        // Key pending offers by peer so simultaneous downloaders cannot
+        // overwrite each other's connection or data channel.
         const offerBundle = await this.wrtc.createOfferBundle(this.label, cand =>
-            this._publishCandidate(requesterPubkey, sessionId, cand));
+            this._publishCandidate(requesterPubkey, sessionId, cand), requesterPubkey);
+        if (this.sessionByPeer.get(requesterPubkey) !== sessionId) return;
 
         // Sign and publish offer (payload should only serialize serializable properties)
         // NOTE: `from` must be hex (not npub1) so the requester keys its
@@ -1469,6 +1354,7 @@ export class DHT extends EventEmitter {
     }
 
     _publishCandidate(peerPubkey, sessionId, candidate) {
+        if (this.sessionByPeer.get(peerPubkey) !== sessionId) return;
         return this._signAndPublish(createCandidate(
             this._getPubkeyHex(), peerPubkey, candidate, sessionId
         ));
@@ -1478,14 +1364,8 @@ export class DHT extends EventEmitter {
         const senderPubkey = event.pubkey;
         const sessionId = this._getSessionId(event) || event.id;
 
-        // Dedup: same offer retransmitted / relay replay — answer once.
-        if (!this._processedOffers) this._processedOffers = new Set();
-        const offerKey = `${senderPubkey}:${sessionId}`;
-        if (this._processedOffers.has(offerKey)) {
-            devlog('[DHT] Duplicate offer ignored from', senderPubkey.slice(0, 8), 'session', sessionId);
-            return;
-        }
-        this._processedOffers.add(offerKey);
+        const session = this.sessions.get(sessionId);
+        if (!session || session.answered) return;
 
         devlog('[DHT] Received offer from', senderPubkey.slice(0, 8), 'session', sessionId);
         this._setPeerConnectionState(senderPubkey, 'connecting');
@@ -1498,6 +1378,7 @@ export class DHT extends EventEmitter {
             return;
         }
 
+        session.answered = true;
         await this._processOfferAndSendAnswer(senderPubkey, sessionId, offerBundle);
     }
 
@@ -1510,6 +1391,8 @@ export class DHT extends EventEmitter {
         }, cand => this._publishCandidate(peerPubkey, sessionId, cand));
 
         // Publish answer (kind 21604)
+        if (this.sessionByPeer.get(peerPubkey) !== sessionId) return;
+        answerBundle.from = this._getPubkeyHex();
         const answerTemplate = createAnswer(
             this._getPubkeyHex(),
             peerPubkey,
@@ -1585,20 +1468,7 @@ export class DHT extends EventEmitter {
         }
         set.add(identifier);
 
-        // If we were mid-dial to this peer for this identifier, tear down the
-        // attempt so we don't keep a useless 'connecting' peer around.
-        const peer = this.peers.get(senderPubkey);
-        if (peer && peer.connectionState === 'connecting') {
-            const sessionId = this.sessionByPeer.get(senderPubkey);
-            if (sessionId) {
-                this.sessions.delete(sessionId);
-                this.sessionByPeer.delete(senderPubkey);
-            }
-            const ct = this._connectTimers?.get(senderPubkey);
-            if (ct) { clearTimeout(ct); this._connectTimers.delete(senderPubkey); }
-            this._clearReconnect(senderPubkey);
-            this._setPeerConnectionState(senderPubkey, 'disconnected');
-        }
+        if (this._dialTopics.get(senderPubkey) === identifier) this._cancelDial(senderPubkey);
     }
 
     // --- WebRTC Event Callbacks ---
@@ -1615,6 +1485,8 @@ export class DHT extends EventEmitter {
         // Connection established: cancel reconnect backoff + connect timeout.
         this._pendingWirePings?.delete(peerNpub);
         this._clearReconnect(peerNpub);
+        const session = this.sessions.get(this.sessionByPeer.get(peerNpub));
+        if (session) session.state = 'connected';
         const ct = this._connectTimers?.get(peerNpub);
         if (ct) {
             clearTimeout(ct);
@@ -1690,7 +1562,7 @@ export class DHT extends EventEmitter {
             // Schedule a re-dial so we recover from transient ICE failures
             // (e.g. 'failed' right after a successful transfer) instead of
             // staying disconnected forever. Skips for destroyed instances.
-            if (!this._destroyed) this._scheduleReconnect(peerNpub);
+            if (!this._destroyed && this._dialTopics.has(peerNpub)) this._scheduleReconnect(peerNpub);
         }
     }
 
@@ -1853,7 +1725,9 @@ export class DHT extends EventEmitter {
         return chordRelays.length ? chordRelays : [...this.relays];
     }
 
-    async _publishRouted(event) {
+    async _publishRouted(event, published) {
+        const direct = this.routes?.publish(event, published);
+        if (direct) return direct;
         const authors = new Set(event.tags.filter(([name, key]) =>
             name === 'p' && /^[0-9a-f]{64}$/.test(key)).map(tag => tag[1]));
         if (event.kind !== 10002) authors.add(event.pubkey);
@@ -1886,7 +1760,7 @@ export class DHT extends EventEmitter {
         }));
     }
 
-    async _signAndPublish(eventTemplate, propagate = false) {
+    async _signAndPublish(eventTemplate, propagate = false, beforePublish, published) {
         try {
             await this._ensureRelayReady();
             const activePubkey = this._getPubkeyHex();
@@ -1919,7 +1793,8 @@ export class DHT extends EventEmitter {
                 JSON.stringify(signedEvent.tags) !== JSON.stringify(eventTemplate.tags)) {
                 throw new Error('Signer returned an invalid or modified event');
             }
-            await this._publishRouted(signedEvent);
+            if (beforePublish?.(signedEvent) === false) return null;
+            await this._publishRouted(signedEvent, published);
             return signedEvent;
         } catch (err) {
             if (propagate) throw err;

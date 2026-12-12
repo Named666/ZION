@@ -23,11 +23,13 @@ export const kinds = Object.freeze({
 });
 
 export class Relay {
-    constructor(url, { websocketImplementation = globalThis.WebSocket } = {}) {
+    constructor(url, { websocketImplementation = globalThis.WebSocket, maxSubscriptions = 20 } = {}) {
         this.WebSocket = websocketImplementation;
         this.url = url;
         this.subscriptions = new Map();
         this.openSubs = this.subscriptions;
+        this.maxSubscriptions = Math.min(20, Math.max(1, maxSubscriptions));
+        this.activeSubscriptionCount = 0;
         this.pending = new Map();
         this.status = 3;
         this.connected = false;
@@ -78,6 +80,7 @@ export class Relay {
         const [type, id, value, reason] = frame;
         if (type === 'AUTH' && typeof id === 'string') {
             this.challenge = id;
+            this.onauth?.(id);
             return;
         }
         if (type === 'OK') {
@@ -85,28 +88,57 @@ export class Relay {
             return;
         }
         const sub = this.subscriptions.get(id);
-        if (!sub) return;
+        if (!sub?.sent) return;
         if (type === 'EVENT' && verifyEvent(value) && matchFilters(sub.filters, value) && !sub.seen.has(value.id)) {
             sub.seen.add(value.id);
             sub.handlers.onevent?.(value);
         }
-        if (type === 'EOSE') sub.handlers.oneose?.();
+        if (type === 'EOSE') {
+            sub.handlers.oneose?.(value);
+            if (sub.handlers.closeOnEose) sub.close('EOSE');
+        }
         if (type === 'CLOSED') sub.close(value);
+    }
+    drainSubscriptions() {
+        if (!this.connected || this.drainingSubscriptions) return;
+        this.drainingSubscriptions = true;
+        try {
+            const queued = [...this.subscriptions.values()].filter(sub => !sub.sent && !sub.closed)
+                .sort((a, b) => (b.handlers.priority || 0) - (a.handlers.priority || 0));
+            for (const sub of queued) {
+                // Reserve four slots for metadata and the current profile/thread.
+                const limit = (sub.handlers.priority || 0) >= 50 ? this.maxSubscriptions : Math.max(1, this.maxSubscriptions - 4);
+                if (this.activeSubscriptionCount >= limit) continue;
+                sub.sent = true;
+                this.activeSubscriptionCount++;
+                try { this.socket.send(JSON.stringify(['REQ', sub.id, ...sub.filters])); }
+                catch (error) { sub.close(error.message); }
+            }
+        } finally { this.drainingSubscriptions = false; }
     }
     subscribe(filters, handlers = {}) {
         if (!this.connected) throw new Error('Relay disconnected');
         const id = crypto.randomUUID();
         const sub = {
-            filters, handlers, seen: new Set(),
+            id, filters, handlers, seen: new Set(), sent: false, closed: false,
             close: (reason = 'Subscription closed') => {
                 if (!this.subscriptions.delete(id)) return;
-                if (this.connected) this.socket.send(JSON.stringify(['CLOSE', id]));
+                sub.closed = true;
+                if (sub.sent) {
+                    this.activeSubscriptionCount--;
+                    if (this.connected) this.socket.send(JSON.stringify(['CLOSE', id]));
+                }
                 handlers.onclose?.(reason);
+                // Coalesce teardown so queued work cancelled by the same
+                // navigation is never briefly sent and immediately closed.
+                if (!this.subscriptionDrainPending) {
+                    this.subscriptionDrainPending = true;
+                    queueMicrotask(() => { this.subscriptionDrainPending = false; this.drainSubscriptions(); });
+                }
             }
         };
         this.subscriptions.set(id, sub);
-        try { this.socket.send(JSON.stringify(['REQ', id, ...filters])); }
-        catch (error) { sub.close(error.message); throw error; }
+        this.drainSubscriptions();
         return sub;
     }
     async authenticate(signer, options) {

@@ -1031,7 +1031,7 @@ export class Torrent extends EventEmitter {
     }
 
     _sendPiece(peer, message) {
-        if (!peer?.wire) return;
+        if (this.paused || !peer?.wire) return;
         const { index, begin = 0, length } = message;
         const piece = this.pieceStore.get(index);
         if (!piece) return;
