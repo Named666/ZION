@@ -38,8 +38,8 @@ test('partial relay failure preserves live feed and reports ordered terminal rea
 });
 
 test('get returns latest event across relays and releases subscription', async () => {
-    const { NostrDHT } = await import('../index.js');
-    const client = Object.create(NostrDHT.prototype);
+    const { NostrDSHT } = await import('../index.js');
+    const client = Object.create(NostrDSHT.prototype);
     client.pendingQueries = new Set();
     let stopped = false;
     client.subscribe = ([filter], handlers) => {
@@ -65,8 +65,8 @@ test('get returns latest event across relays and releases subscription', async (
 });
 
 test('querySync distinguishes timeout, relay closure and abort from empty EOSE', async () => {
-    const { NostrDHT } = await import('../index.js');
-    const client = Object.create(NostrDHT.prototype);
+    const { NostrDSHT } = await import('../index.js');
+    const client = Object.create(NostrDSHT.prototype);
     client.pendingQueries = new Set();
     client.subscribe = (filters, handlers) => {
         queueMicrotask(() => handlers.onEose());
@@ -92,8 +92,8 @@ test('querySync distinguishes timeout, relay closure and abort from empty EOSE',
 });
 
 test('countMany returns one completeness-bearing result per filter', async () => {
-    const { NostrDHT } = await import('../index.js');
-    const client = Object.create(NostrDHT.prototype);
+    const { NostrDSHT } = await import('../index.js');
+    const client = Object.create(NostrDSHT.prototype);
     client.pendingQueries = new Set();
     client.subscribe = (filters, handlers) => {
         queueMicrotask(() => {

@@ -1,9 +1,9 @@
-# ZIT-07 — Relay Routing and Publication
+# ZIT-07 — Relay Routing, Publication, and DSHT Integration
 
 | Field | Value |
 | --- | --- |
 | ZIT | 07 |
-| Title | Relay Routing and Publication |
+| Title | Relay Routing, Publication, and DSHT Integration |
 | Status | Draft |
 | Layer | Control |
 | Requires | ZIT-01, ZIT-06 |
@@ -12,12 +12,13 @@
 
 ## Abstract
 
-ZION uses ordinary Nostr relays. This document defines how a client chooses
-relays, which subscriptions it keeps open, how it publishes announcements,
-signals, and retractions, and how it can use NIP-11 relay identities and
-NIP-65 relay lists to route events. It also defines an optional latency-aware,
-Chord-shaped relay selection heuristic. The relay does not forward events
-between relays; all routing is local client policy.
+ZION uses Nostr relays for its control plane and is designed to work with the
+Nostr Chord DSHT implemented by compatible relays. This document defines how a
+client manages ordinary Nostr subscriptions and publication, and the shared
+identity, ring, and locality contract needed to find relevant relay records.
+The relay DSHT handles distributed lookup and placement; ZION consumes those
+results and retains responsibility for validating events, content metadata,
+and pieces.
 
 ## 1. Relay URLs and policy
 
@@ -82,7 +83,9 @@ relayIdentity(info) = lowercase(info.self) if info.self is 64 hex
 
 A missing or malformed document excludes the relay from identity-based routing
 but does not make it unusable for normal publication. The reference
-implementation uses a 3-second timeout for NIP-11 fetches.
+implementation uses a 3-second timeout for NIP-11 fetches. For DSHT ring
+placement, only the `self` field is the node ID; the administrative `pubkey`
+fallback described by the older helper behavior is not valid for Chord placement.
 
 NIP-11 identity is self-asserted. It is not a cryptographic proof unless the
 relay signs something with the corresponding key. Treat it as a routing hint,
@@ -242,54 +245,160 @@ This generic path is optional for a ZION-only implementation.
 - A `CLOSED` reason should be surfaced to the application and may require
   re-subscribing or authenticating.
 
-## 8. Optional Chord-shaped relay selection
+## 8. Nostr Chord DSHT integration
 
-ZION can use relay identities to choose a small set of publication targets. This
-is a local heuristic; relays do not forward events to one another.
+ZION is designed to work with the Nostr Chord DSHT implemented by compatible
+Nostr relays. The DSHT is the distributed directory and placement layer. ZION
+uses it to find the relay nodes and records relevant to a content or author key,
+then uses ordinary Nostr subscriptions/publications and WebRTC for its existing
+event and content flows. ZION must not invent a second, independent ring over
+application peers.
 
-### 8.1 Ring identity
+This section records the intended integration contract. It supersedes the
+optional relay-selection heuristic in the earlier draft. Current ZION has a
+partial local publication heuristic, but not the DSHT integration or tier
+contract; see §8.6.
 
-A relay's ring identity is its NIP-11 `self`/`pubkey` interpreted as a 32-byte
-unsigned integer. A client computes the clockwise distance from a target public
-key to a relay identity modulo the secp256k1 curve order:
+### 8.1 One 256-bit coordinate space
+
+The ring coordinate is exactly 32 bytes, interpreted as an unsigned,
+big-endian integer in `[0, 2^256 - 1]`. Its modulus is `2^256`:
 
 ```text
-distance(a, b) = (a - b) mod curve_order
+RING_SIZE = 2^256
+clockwise_distance(a, b) = (b - a) mod RING_SIZE
 ```
 
-The reference implementation uses the secp256k1 curve order
-`0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141`,
-not `2^256`. Implementations that want to match its selection must use the same
-modulus.
+Hex is a representation, not a different identifier: 64 hexadecimal
+characters encode the same 32 bytes. Decode before comparing; preserve leading
+zero bytes. A Nostr public key and a SHA-256 content identifier can both be
+coordinates because each is 32 bytes. They remain different semantic key
+namespaces even when their coordinates happen to match. Do not hash either key
+again for ordinary ZION ring placement.
 
-### 8.2 Latency groups
+The secp256k1 scalar order is **not** the ring modulus. The prior `routing.js`
+implementation used that order and therefore did not implement the 256-bit
+Chord ring described here.
 
-Relays and peers can be grouped by measured latency:
+### 8.2 Relay identity and Chord placement
 
-| Group | Latency |
-| --- | --- |
-| 1 | `< 36 ms` |
-| 2 | `>= 36 ms` and `< 72 ms` |
-| 3 | `>= 72 ms` or unknown |
+For ZION's relay directory, a relay's NIP-11 `self` value is its public-key
+identity as exactly 32 bytes encoded in 64-character hex (the same key clients
+may display as an npub). NIP-11 `self` is hex, not bech32; decode it to the raw
+32 bytes before ring comparison. A compatible DSHT member MUST publish a
+stable `self` identity. This identity is the relay's Chord node ID and
+placement coordinate. The same
+32-byte value MUST be used when comparing the relay with author-public-key or
+content-hash coordinates. Do not substitute the relay URL, hash the key, or use
+the secp256k1 curve order.
 
-Groups are a preference hint, not a hard partition. A client can still use a
-group-3 relay when no better relay is available.
+NIP-11 `self` is a 32-byte hex public key; `pubkey` is an administrative
+contact and MUST NOT be used as a fallback node ID for this profile. The
+identity is self-asserted, so it identifies a claimed node; it does not prove
+admission, availability, or honest behavior. The DSHT membership and relay
+policy determine which node IDs are eligible. A NIP-11 identity alone does not
+add a relay to the ring. If an implementation uses a federation-scoped token
+internally, it MUST expose that same token as the ring identity used by ZION or
+provide an explicit, deterministic mapping; it cannot silently substitute a
+different coordinate.
 
-### 8.3 Selection
+Given an eligible ordered ring, the Chord successor of a key is the first node
+ID whose unsigned value is greater than or equal to that key; if none exists,
+wrap to the smallest node ID. This deterministic successor rule is the base placement primitive. Replication,
+if enabled by the DSHT policy, walks to subsequent distinct eligible nodes in
+ring order.
 
-To select `p` relays for a target public key:
+### 8.3 Nested latency rings and global fallback
 
-1. Build a list of relays with a valid NIP-11 identity.
-2. Sort by ring identity bytes.
-3. Find the first relay whose identity is greater than or equal to the target,
-   wrapping to the smallest if none.
-4. Take the successor and up to `p - 1` predecessors.
-5. If no relay has an identity, fall back to the configured relay set.
+Build three nested views from one eligible membership set and measured
+round-trip latency. Keep every relay's NIP-11 node ID unchanged across views.
+Try the narrowest view first, widening when it is empty or cannot provide a
+usable result:
 
-The reference implementation uses `p = 1` for publication. It fetches NIP-11
-documents with a 3-second timeout and ignores relays without an identity for
-this purpose. The result is a deterministic, latency-aware subset, not a
-consensus or a guarantee that the relay stores the event.
+| Lookup tier | Eligible measured RTT | Role |
+| --- | --- | --- |
+| 1 | `< 36 ms` | Nearest primary ring |
+| 2 | `< 72 ms` | First wider primary ring; includes tier 1 |
+| 3 | `< 216 ms` | Widest primary ring; includes tiers 1 and 2 |
+| Global fallback | Every admitted node | Full ring; skip candidates already tried |
+
+These are nested views, not four unrelated hash spaces and not four different
+node IDs. For a given key, compute the successor in each view using the same
+unsigned 256-bit comparison. A node at 35 ms first appears in tier 1; 36 ms
+first appears in tier 2; 72 ms first appears in tier 3; 216 ms or unknown RTT
+first appears in global fallback. The global view includes nodes already
+present in earlier views; keep a tried-identity set so widening only adds
+candidates not yet queried. This keeps widening deterministic and avoids
+silently dropping distant or not-yet-measured relays.
+
+Start with the local tier, then widen on a miss, empty result, unusable or
+unreachable candidate, or a bounded hedge timer. Keep one overall deadline,
+attempt cap, and concurrency cap. Deduplicate candidates by canonical relay
+identity across tiers so a relay is not queried twice. Measure relay RTT
+separately from peer/provider fetch time. RTT changes may change which tier is
+tried first; they MUST NOT by themselves change global placement or trigger
+content migration/deletion.
+
+### 8.4 How the DSHT and ZION cooperate
+
+The intended division of work is:
+
+1. ZION supplies the 32-byte author key or SHA-256 content key to the relay's
+   Chord/DSHT lookup interface.
+2. The DSHT uses its admitted relay node IDs and nested latency views to find
+   the relevant placement/directory node(s), starting locally and widening to
+   global fallback as needed.
+3. The DSHT returns candidate relay nodes or Nostr directory records according
+   to its record, expiry, and replication rules.
+4. ZION verifies event signatures, validates record fields, applies local relay
+   policy, then uses Nostr REQ/EVENT for discovery/publication and its existing
+   WebRTC/WIRE path for content bytes.
+
+The DSHT's relay placement is not a promise that the selected relay has the
+content. ZION still validates kind-30600 announcements and metadata, verifies
+pieces, and handles relay failure. NIP-65 preferences and explicit caller
+destinations remain application routing inputs; DSHT assistance must not
+silently claim that delivery to a named destination succeeded.
+
+### 8.5 First-principles design choices
+
+- **Chord:** keep the small, deterministic primitive: one key, one ordered
+  membership view, successor lookup, and wraparound. Add repair and replication
+  only where the DSHT's failure model requires them.
+- **Coral:** borrow locality as nested views and bounded widening. Do not add
+  shared cluster protocols or load-aware placement until measurements show a
+  need.
+- **EpiChord:** reactive observations or parallel hedged lookups may reduce
+  latency, but they add routing state and traffic. Begin with one successor
+  attempt per tier under a fixed budget; measure before adding parallelism.
+- **Pastry:** prefix routing is an alternative routing substrate, not needed
+  to define this ring placement contract. Do not combine two overlay algorithms
+  in the first integration.
+
+The aim is a correct, observable global fallback path first. Locality is a
+bounded optimization over the same identity and placement primitive.
+
+### 8.6 Current implementation gap
+
+The current `routing.js` `RoutingTable` is a local routing helper, not a
+complete Chord DSHT client. `dht.js` fetches NIP-11 documents for the configured
+relay URLs and, when no NIP-65 write relay is known, uses
+`RoutingTable.getParallelHops(authorPubkey, 1)` to choose a publication target
+from that local set. The current NIP-11 helper accepts `self` or falls back to
+the administrative `pubkey`. The ring helper uses the secp256k1 curve order,
+has only `<36 ms`, `<72 ms`, and `>=72 ms/unknown` groups, and chooses from
+local entries. It does not query the relay DSHT, route content-hash lookups
+through it, maintain the required four nested lookup tiers, or provide the
+specified global fallback. These functions are partial local routing support,
+not proof of distributed Chord correctness. The shared relay/DSHT integration
+remains an implementation task.
+
+Conformance for this section requires shared 32-byte coordinate vectors across
+ZION and the relay DSHT, NIP-11 `self` to node-ID mapping, exact threshold
+vectors (35/36/71/72/215/216 ms, unknown and stale RTT), wraparound, empty and
+singleton views, duplicate identity suppression, and bounded widening through
+global fallback. Test lookup behavior against the compatible relay implementation;
+unit tests of a local sort are insufficient.
 
 ## 9. Subscription limits and batching
 
@@ -380,7 +489,10 @@ A conforming routing implementation:
 6. MUST publish retractions with a `d` tag so `#d` subscribers see them.
 7. SHOULD implement NIP-65 read/write routing and NIP-11 identity discovery.
 8. SHOULD implement exponential backoff for failed publications.
-9. MAY implement the Chord-shaped selection in §8.
+9. MUST use the Chord DSHT integration and identity/tier rules in §8 when
+   operating as a ZION-compatible relay-directory client. An implementation
+   without that integration is a standalone Nostr client, not a conforming
+   globally routed ZION client.
 10. MUST apply relay policy to all relay hints.
 
 ## 14. Examples
@@ -443,4 +555,15 @@ A conforming routing implementation:
 - NIP-42: Authentication of clients to relays.
 - NIP-65: Relay list metadata.
 - Chord: A Scalable Peer-to-peer Lookup Service for Internet Applications
-  (Ring distance and successor selection).
+  (Ring distance and successor selection,
+  https://dspace.mit.edu/entities/publication/5ae198a3-2f6b-4e21-b90f-153b93b6ea67).
+- Coral: Sloppy hashing and self-organizing clusters
+  (https://www.cs.princeton.edu/~mfreed/docs/coral-iptps03.pdf).
+- CoralCDN: Democratizing Content Distribution
+  (https://www.usenix.org/legacy/events/nsdi04/tech/full_papers/freedman/freedman_html/index.html).
+- EpiChord: Parallelizing the Chord lookup algorithm with reactive routing
+  state management (https://doi.org/10.1016/j.comcom.2005.07.014).
+- Pastry: Scalable, decentralized object location and routing for large-scale
+  peer-to-peer systems (https://rowstron.github.io/PAST/pastry.pdf).
+- NIP-11: Relay information document, `self` field
+  (https://github.com/nostr-protocol/nips/blob/master/11.md).

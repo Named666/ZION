@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DHT, NostrDHT, ZION, generateSecretKey, getPublicKey } from '../index.js';
+import { DHT, NostrDSHT, ZION, generateSecretKey, getPublicKey } from '../index.js';
 import { Relay } from '../tools.js';
 
 const relayUrls = ['wss://relay-one.example', 'wss://relay-two.example'];
@@ -41,7 +41,7 @@ function createRelay(url = relayUrls[0], status = 1) {
 function createClient(options = {}) {
     const secret = generateSecretKey();
     const npub = getPublicKey(secret);
-    const client = NostrDHT({
+    const client = NostrDSHT({
         npub,
         relays: [],
         ...options
@@ -86,7 +86,7 @@ test('delayed identity starts subscriptions after the key resolves', async () =>
     let resolveKey;
     const keyPromise = new Promise(resolve => { resolveKey = resolve; });
     const signer = { getPublicKey: () => keyPromise };
-    const client = NostrDHT({ relays: relayUrls, pool, signer });
+    const client = NostrDSHT({ relays: relayUrls, pool, signer });
 
     assert.equal(pool.calls.length, 0);
     const identityReady = client._ensureIdentity();
@@ -103,7 +103,7 @@ test('autoSubscribe false suppresses initialization and delayed-identity subscri
     const secret = generateSecretKey();
     const npub = getPublicKey(secret);
     const signer = { getPublicKey: async () => npub };
-    const client = NostrDHT({ relays: relayUrls, pool, signer, autoSubscribe: false });
+    const client = NostrDSHT({ relays: relayUrls, pool, signer, autoSubscribe: false });
 
     assert.equal(pool.calls.length, 0);
     await client._ensureIdentity();
@@ -192,7 +192,7 @@ test('identity setup waits for relay readiness before subscribing', async () => 
     let resolveRelayReady;
     const keyPromise = new Promise(resolve => { resolveKey = resolve; });
     const signer = { getPublicKey: () => keyPromise };
-    const client = NostrDHT({ relays: [], signer });
+    const client = NostrDSHT({ relays: [], signer });
     client.relay = relay;
     client.relays = [relay.url];
     client._relayReadyPromise = new Promise(resolve => { resolveRelayReady = resolve; });
@@ -214,7 +214,7 @@ test('identity setup waits for relay readiness before subscribing', async () => 
 
 test('relay readiness does not subscribe without a valid public key', async () => {
     const relay = createRelay(relayUrls[0], 0);
-    const missingIdentity = NostrDHT({ relays: [], signer: {} });
+    const missingIdentity = NostrDSHT({ relays: [], signer: {} });
     missingIdentity.relay = relay;
     missingIdentity.relays = [relay.url];
     missingIdentity._relayReadyPromise = Promise.resolve(relay);
@@ -225,7 +225,7 @@ test('relay readiness does not subscribe without a valid public key', async () =
     assert.equal(relay.calls.length, 0);
     await missingIdentity.destroy();
 
-    const invalidIdentity = NostrDHT({
+    const invalidIdentity = NostrDSHT({
         relays: [],
         signer: { getPublicKey: async () => 'not-a-public-key' }
     });
@@ -245,7 +245,7 @@ test('destroying during delayed identity prevents subscriptions and remains idem
     let resolveKey;
     const keyPromise = new Promise(resolve => { resolveKey = resolve; });
     const signer = { getPublicKey: () => keyPromise };
-    const client = NostrDHT({ relays: relayUrls, pool, signer });
+    const client = NostrDSHT({ relays: relayUrls, pool, signer });
     const identityReady = client._ensureIdentity();
 
     await client.destroy();
@@ -303,17 +303,17 @@ test('destroy closes tracked subscriptions, clears active handles, and is idempo
 
 test('DHT exports and relay subscription method signatures remain unchanged', async () => {
     assert.equal(typeof DHT, 'function');
-    assert.equal(typeof NostrDHT, 'function');
+    assert.equal(typeof NostrDSHT, 'function');
     assert.equal(typeof ZION, 'function');
     assert.equal(DHT.length, 1);
-    assert.equal(NostrDHT.length, 2);
+    assert.equal(NostrDSHT.length, 2);
     assert.equal(DHT.prototype.setRelay.length, 1);
     assert.equal(DHT.prototype.setRelays.length, 1);
     assert.equal(DHT.prototype.subscribeSignaling.length, 0);
     assert.equal(DHT.prototype._subscribeOwnAnnouncements.length, 0);
 
     assert.doesNotMatch(ZION.toString(), /\bconstructor\s*\(/);
-    assert.equal(Object.getPrototypeOf(ZION.prototype), NostrDHT.prototype);
+    assert.equal(Object.getPrototypeOf(ZION.prototype), NostrDSHT.prototype);
 
     const npub = getPublicKey(generateSecretKey());
     const positionalClient = new ZION(npub, { relays: [], autoSubscribe: false });

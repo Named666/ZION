@@ -571,7 +571,7 @@ export class DHT extends EventEmitter {
 
         this.torrents.set(info_hash, torrent);
 
-        // Discover peers on Nostr DHT who announced this info_hash
+        // Discover peers on Nostr DSHT who announced this info_hash
         devlog('[DHT] add torrent: discovering peers for info_hash:', info_hash);
         this.discoverPeers(info_hash, { relays, author });
 
@@ -606,7 +606,7 @@ export class DHT extends EventEmitter {
     }
 
     /**
-     * Seed file(s) as a torrent and announce on Nostr DHT
+     * Seed file(s) as a torrent and announce on Nostr DSHT
      * @param {File[]|FileList|File|Blob[]|Blob} inputFiles - Files to create torrent and seed
      * @param {object} opts - Options for createTorrent and Torrent
      * @returns {Promise<Torrent>} The created and seeding Torrent instance
@@ -653,7 +653,7 @@ export class DHT extends EventEmitter {
 
         this.torrents.set(info_hash, torrent);
 
-        // Announce on Nostr DHT (kind 30600)
+        // Announce on Nostr DSHT (kind 30600)
         await this.announce(info_hash);
         torrent.magnet = this.magnetLink(info_hash);
 
@@ -1298,7 +1298,7 @@ export class DHT extends EventEmitter {
         }
 
         // --- Glare protection: both sides dialled simultaneously ---
-        // NostrDHT.add() used to announce (publish 30600) even for downloaders,
+        // NostrDSHT.add() used to announce (publish 30600) even for downloaders,
         // so seeder + downloader discover each other and both send 21602.
         // That creates two PCs per peer and the second overwrites the first.
         // Deterministic tie-break: smaller hex pubkey keeps its outgoing

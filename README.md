@@ -1,34 +1,64 @@
-# ZION · Zero-trust Identity On Nostr
+# ZION — Zero-trust Identity On Nostr
 
-Use one client for relay subscriptions, signed publishing and WebRTC content transfers.
+ZION is a modular JavaScript toolkit for Nostr relay clients and browser peer-to-peer content transfer. The same package supports read-only relay use, signed event publishing, and an optional torrent-style WebRTC stack.
 
 ```js
-import { NostrDHT } from './index.js';
+import { NostrDSHT } from './index.js';
 
-const client = NostrDHT(relayURL); // or [relayA, relayB]
-const stop = client.subscribe([{ kinds: [1], limit: 20 }], { onEvent: renderNote });
-// On unmount:
+const client = NostrDSHT(relayURL); // or an array of relay URLs
+const stop = client.subscribe([{ kinds: [1], limit: 20 }], {
+  onEvent: renderNote,
+  onClose: console.warn
+});
+
+// When the view is removed:
 stop();
 client.close();
 ```
 
-Read without a signer. Pass `{ signer }` as the second argument or use the browser extension. `await client.publish(template)` returns the signed event after a relay accepts it. Use `client.seed(files)` and `client.add(magnet)` on the same instance.
+Reading does not require a signer. Supply `{ signer }` as the second argument for publishing and peer announcements; the signer exposes `getPublicKey()` and `signEvent(template)`. In a browser, a NIP-07 extension commonly provides this interface as `window.nostr`.
 
-## Nostr toolkit
+## Documentation
 
-ZION is a modular JavaScript toolkit for Nostr clients and browser peer-to-peer applications. Relay reading and event utilities can be used without starting file transfer. NIP-05 lookup is outside the current scope. NIP-07 signing is supplied by a browser extension or an application signer.
+- [Documentation home](docs/index.html)
+- [Developer walkthrough](docs/walkthrough.html)
+- [API reference](docs/api.html)
+- [NIP module guide](docs/nips.html)
+- [Architecture](docs/architecture.html)
+- [Protocol overview](docs/protocol.html)
+- [ZIT coverage and source map](DOCS.md)
 
-NIP entry points live in separate ZION modules. Use the [API reference](https://named666.github.io/ZION/api.html), the [developer walkthrough](https://named666.github.io/ZION/walkthrough.html), and the [NIP module guide](https://named666.github.io/ZION/nips.html). Each module links to its official NIP; the guides distinguish implemented helpers from larger flows that need application integration.
+The ZION Interoperability Texts are in [`docs/`](docs/). ZIT-01 through ZIT-07 are drafts; ZIT-08 is experimental and optional. They define a custom content-transfer profile. They should not be read as proof that every specified behavior is implemented or interoperable—check the implementation notes and source.
 
-Package entry points include `zion/nip77`, `zion/nip47`, and `zion/references`.
+## Content transfer profile
 
-The data path uses SHA-256 piece digests, 32-byte content identifiers, kind-30600 announcements, signed kind-21600 signaling events, and the WIRE protocol over WebRTC. The 64-hex `urn:btih` magnet form is ZION-specific; it is not a standard BitTorrent v1 info hash.
+Use `client.seed(files)` to hash/import local files and publish an announcement, or `client.add(magnet)` to start a download. `await client.publish(template)` returns the signed event after relay acceptance. Files can be read progressively through their async iterator or Web `ReadableStream`.
+
+The current profile uses SHA-256 piece digests, a 32-byte SHA-256 content identifier, kind-30600 announcements, kind-21600 signaling events, and ZION's WIRE protocol over WebRTC. Its 64-hex `urn:btih` magnet form is ZION-specific; it is not a standard BitTorrent v1 info hash. The optional shared-key encryption helpers are not automatically used by signaling or WIRE.
+
+## Relay Chord DSHT
+
+ZION is intended to work with the Nostr Chord DSHT implemented by compatible
+Nostr relays. The relay DSHT locates directory records; ZION then validates
+those records and uses its Nostr and WebRTC flows. Both layers must agree on
+one ring coordinate: the relay's NIP-11 `self` public key is its Chord node ID,
+and a public key or SHA-256 content hash is a 32-byte key in the same unsigned
+256-bit ring. Relay selection widens through nested RTT tiers `<36 ms`, `<72
+ms`, `<216 ms`, then global fallback. See [ZIT-07 §8](docs/ZIT-07.md#8-nostr-chord-dsht-integration).
+
+This is the intended contract, not the current code behavior. `NostrDSHT` is
+presently a thin wrapper over `DHT`; `routing.js` still uses the secp256k1
+curve order and three local groups, with no relay DSHT lookup or global
+fallback. The companion [relay DSHT design](../../backend/nostrogotho/docs/CHORD-DSHT.html)
+also describes a federation-scoped node token, so that token and NIP-11
+`self` must be reconciled before the implementations claim interoperability.
 
 ## Source ownership
 
-- index.js, dht.js, torrent.js, file.js, magnet.js, wire.js, webrtc.js, routing.js and mediastream.js implement the active torrent path.
-- tools.js and nostr-core.mjs implement relay, pool, encoding, event verification and signing utilities.
-- client.mjs forwards legacy connect() calls to the same client.
-- browserServer.js and sw-zion.js serve torrent file streams under /info_hash. encryption.js provides optional piece encryption helpers.
+- `index.js` defines the package root API and re-exports NIP modules.
+- `dht.js`, `signaling.js`, and `webrtc.js` implement relay discovery, session setup, and peer lifecycle.
+- `magnet.js`, `torrent.js`, `file.js`, `wire.js`, and `routing.js` implement metadata, transfer, and local piece access.
+- `tools.js`, `nostr-core.mjs`, `filter.js`, and `nips/` provide relay, event, filter, encoding, and NIP helpers.
+- `browserServer.js` and `sw-zion.js` provide optional same-origin browser serving; `mediastream.js` provides browser media helpers; `encryption.js` provides standalone optional encryption helpers.
 
-See the [architecture guide](https://named666.github.io/ZION/architecture.html) and [protocol guide](https://named666.github.io/ZION/protocol.html) for current implementation boundaries. Run `npm test` from this repository to run the checked-in regression suite. Live relay behavior depends on the selected relay, while browser-to-browser transfer requires a separate two-client run.
+Run `npm test` in this directory for the checked-in Node regression suite. It does not replace live relay, browser service-worker, or two-peer WebRTC validation.

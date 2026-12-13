@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NostrDHT, finalizeEvent, generateSecretKey, getPublicKey, nip11 } from '../index.js';
+import { NostrDSHT, finalizeEvent, generateSecretKey, getPublicKey, nip11 } from '../index.js';
 
 test('publish uses the latest author writes and tagged recipient reads, copying the signed list', async () => {
     const key = generateSecretKey();
@@ -21,7 +21,7 @@ test('publish uses the latest author writes and tagged recipient reads, copying 
             return [Promise.resolve()];
         }
     };
-    const client = NostrDHT({ relays: ['wss://bootstrap'], npub: getPublicKey(key),
+    const client = NostrDSHT({ relays: ['wss://bootstrap'], npub: getPublicKey(key),
         signer: { signEvent: template => finalizeEvent(template, key) }, pool, autoSubscribe: false });
     const event = await client.publish({ kind: 1, created_at: 3, content: 'hello',
         tags: [['p', getPublicKey(recipient)]] });
@@ -33,7 +33,7 @@ test('publish uses the latest author writes and tagged recipient reads, copying 
 });
 
 test('Chord fallback prefers NIP-11 identities and uses configured relays when none qualify', async () => {
-    const client = Object.create(NostrDHT.prototype);
+    const client = Object.create(NostrDSHT.prototype);
     const info = [{ self: '1'.repeat(64), pubkey: 'e'.repeat(64) }, {}, { self: 'bad', pubkey: '3'.repeat(64) },
         { self: '5'.repeat(64) }, { pubkey: '7'.repeat(64) }];
     client.relays = info.map((_, index) => 'wss://relay.example/' + index);

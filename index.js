@@ -246,10 +246,10 @@ class NostrClient extends DHT {
     close() { return this.destroy(); }
 }
 
-export function NostrDHT(input, options) {
+export function NostrDSHT(input, options) {
     return new NostrClient(input, options);
 }
-NostrDHT.prototype = NostrClient.prototype;
+NostrDSHT.prototype = NostrClient.prototype;
 export class ZION extends NostrClient {}
 
 export { createBrowserServer, registerSW } from './browserServer.js';
