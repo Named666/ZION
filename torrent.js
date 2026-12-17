@@ -1,9 +1,8 @@
-import { sha256 as digestInfo } from '@noble/hashes/sha2.js';
-import { File } from './file.js';
-import { bencode, bdecode, devlog, fromHex, toHex } from './utils.js';
-import { EventEmitter } from './event-emitter.js';
-import { WIRE_MSG } from './wire.js';
-import { sha256 } from './magnet.js';
+import { File } from 'zion/file.js';
+import { bdecode, devlog, fromHex, toHex } from 'zion/utils.js';
+import { EventEmitter } from 'zion/event-emitter.js';
+import { WIRE_MSG } from 'zion/wire.js';
+import { computeTorrentInfoHash, sha256 } from 'zion/magnet.js';
 
 const DEFAULT_PIECE_LENGTH = 16 * 1024;
 const MAX_REQUESTS_PER_PEER = 6;          // Conservative limit per peer to avoid overwhelming datachannel
@@ -826,7 +825,9 @@ export class Torrent extends EventEmitter {
 
         // Initialize latency estimate for new peer
         if (!this._peerLatency.has(peerId)) {
-            this._peerLatency.set(peerId, 500); // Default 500ms
+            // Small images can finish before a first piece RTT is available.
+            const rtt = this.client?.dht?.peers?.get(peerId)?.latency;
+            this._peerLatency.set(peerId, Number.isFinite(rtt) ? Math.max(1, rtt) : 500);
         }
 
         // Start Wire handshake if we have a wire protocol but haven't announced yet
@@ -997,7 +998,7 @@ export class Torrent extends EventEmitter {
         try {
             const normalized = normalizeToUint8Array(buffer);
             const parsed = bdecode(normalized);
-            const infoDigest = toHex(digestInfo(bencode(parsed.info)));
+            const infoDigest = computeTorrentInfoHash(parsed.info);
             if (infoDigest !== this.info_hash) throw new Error('Metadata info_hash mismatch');
             this._applyMetadata({ raw: normalized, parsed });
             if (this.isDownloading()) {

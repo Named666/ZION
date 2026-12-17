@@ -1,6 +1,6 @@
 // ZION-owned NIP-29 group event templates, parsers, and validation.
-import { decode } from './19.js';
-import { fetchRelayInformation } from './11.js';
+import { decode } from 'zion/nip19';
+import { fetchRelayInformation } from 'zion/nip11';
 
 export const GroupAdminPermission = Object.freeze({
   AddUser: 'add-user', EditMetadata: 'edit-metadata', DeleteEvent: 'delete-event',

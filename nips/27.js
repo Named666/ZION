@@ -1,4 +1,4 @@
-import { parseURI } from './21.js';
+import { parseURI } from 'zion/nip21';
 
 export function* references(text) {
     const pattern = /\bnostr:(?:npub|nprofile|note|nevent|naddr)1[023456789acdefghjklmnpqrstuvwxyz]+\b/gi;

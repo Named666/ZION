@@ -1,13 +1,13 @@
-import { authTemplate } from './nips/42.js';
+import { authTemplate } from 'zion/nip42';
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import * as nip04 from './nips/04.js';
-export { nip19 } from './nips/19.js';
+import * as nip04 from 'zion/nips/04.js';
+export { nip19 } from 'zion/nip19';
 import { verifyEvent, serializeEvent, matchFilters } from './nostr-core.mjs';
 export { verifyEvent, serializeEvent, matchFilters };
-export { matchFilter, mergeFilters, getFilterLimit } from './filter.js';
-export { parseReferences } from './references.js';
+export { matchFilter, mergeFilters, getFilterLimit } from 'zion/filter';
+export { parseReferences } from 'zion/references.js';
 const hex = bytesToHex;
 export function getEventHash(event) {
     return hex(sha256(new TextEncoder().encode(serializeEvent(event))));
@@ -84,7 +84,7 @@ export class Relay {
             return;
         }
         if (type === 'OK') {
-            if (typeof value === 'boolean') this.pending.get(id)?.(value, reason);
+            if (typeof value === 'boolean') this.pending.get(id)?.(value, reason, true);
             return;
         }
         const sub = this.subscriptions.get(id);
@@ -164,10 +164,15 @@ export class Relay {
         if (!verifyEvent(event)) return Promise.reject(new Error('Invalid event'));
         if (this.pending.has(event.id)) return Promise.reject(new Error('Publication already pending'));
         return new Promise((resolve, reject) => {
-            const finish = (ok, reason) => {
+            const finish = (ok, reason, acknowledged = false) => {
                 clearTimeout(timer);
                 this.pending.delete(event.id);
-                if (ok) resolve(reason); else reject(new Error(reason || 'Relay rejected event'));
+                if (ok) resolve(reason);
+                else {
+                    const error = new Error(reason || 'Relay rejected event');
+                    if (acknowledged) error.code = 'RELAY_REJECTED';
+                    reject(error);
+                }
             };
             const timer = setTimeout(() => finish(false, 'Publication timed out'), timeout);
             this.pending.set(event.id, finish);

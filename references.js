@@ -1,5 +1,5 @@
 // NIP-27 references and NIP-19 pointers.
-import { nip19 } from './nips/19.js';
+import { nip19 } from 'zion/nip19';
 
 const mentionRegex = /\bnostr:((note|npub|naddr|nevent|nprofile)1\w+)\b|#\[(\d+)\]/g;
 

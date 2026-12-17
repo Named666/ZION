@@ -246,7 +246,7 @@ A request has the form:
 /info_hash/<info-hash>/<file-path>
 ```
 
-- `<info-hash>` is a 64-hex content identifier, compared as a string. Lowercase
+- `<info-hash>` is the 64-hex ZIT-02 torrent identifier, compared as a string. Lowercase
   is RECOMMENDED; the reference helper does not lowercase it.
 - `<file-path>` is one or more path segments. Percent-encoded segments are
   decoded before matching.

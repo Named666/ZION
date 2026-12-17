@@ -2,7 +2,7 @@ import { gcm } from '@noble/ciphers/aes.js';
 import { randomBytes } from '@noble/ciphers/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import * as secp from '@noble/secp256k1';
-import { fromHex, toHex } from './utils.js';
+import { fromHex, toHex } from 'zion/utils.js';
 
 const TEXT_ENCODER = new TextEncoder();
 const NONCE_LENGTH = 12;

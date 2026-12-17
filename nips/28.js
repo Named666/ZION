@@ -1,4 +1,4 @@
-import { finalizeEvent } from '../tools.js';
+import { finalizeEvent } from 'zion/tools';
 
 const encode = content => typeof content === 'string' ? content : JSON.stringify(content);
 const withTags = (tags, extra = []) => [...extra.map(tag => [...tag]), ...(tags || []).map(tag => [...tag])];

@@ -1,9 +1,9 @@
 // NIP-AC: NostrRPC for WebRTC Signaling
 // WebRTC signaling via Nostr relays using kind 21600 and signed operation tags.
 
-import { toBase64Url, fromBase64Url } from './utils.js';
-import { createNipAcEventTemplate } from './nips/ac.js';
-export { createDeletionRequest } from './nips/09.js';
+import { toBase64Url, fromBase64Url } from 'zion/utils.js';
+import { createNipAcEventTemplate } from 'zion/nips/ac.js';
+export { createDeletionRequest } from 'zion/nip09';
 
 /**
  * Kind 21600 carries ping, pong, connect, offer, answer and candidate operations

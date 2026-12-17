@@ -1,5 +1,5 @@
 // routingTable.js
-import { toBuffer } from './utils.js';
+import { toBuffer } from 'zion/utils.js';
 
 export class RoutingTable {
     constructor() {

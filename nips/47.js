@@ -1,7 +1,7 @@
 // NIP-47 connection URIs and encrypted payment request events.
-import * as nip04 from './04.js';
-import { getConversationKey, v2 as nip44v2 } from './44.js';
-import { finalizeEvent } from '../tools.js';
+import * as nip04 from 'zion/nips/04.js';
+import { getConversationKey, v2 as nip44v2 } from 'zion/nips/44.js';
+import { finalizeEvent } from 'zion/tools';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 
 const PUBKEY = /^[0-9a-f]{64}$/i;

@@ -85,6 +85,8 @@ profiles that use their corresponding features.
 - **Content identifier** or **info hash**: the 32-byte SHA-256 digest of the
   canonical bencoded `info` dictionary. It is written as 64 lowercase hexadecimal
   characters. The same value is called a **topic** when used as a discovery key.
+- **File SHA-256**: the digest of one file's exact bytes, used as its Blossom
+  blob identifier (ZIT-09). File bytes and torrent metadata are separate hash inputs.
 - **Announcement**: a kind `30600` event that advertises that a node can serve a
   content identifier.
 - **Session**: one connection attempt, identified by the event ID of its kind

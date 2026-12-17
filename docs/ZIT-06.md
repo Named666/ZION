@@ -34,6 +34,10 @@ The `d` value and `x[1]` MUST be identical. `x[2]` MUST be the literal string
 `sha256`. An optional `x[3]` MAY carry an untrusted host or source hint for
 display; it MUST NOT affect identity, validation, or dialing.
 
+For a torrent, this identifier is the ZIT-02 `info_hash`. A file's SHA-256
+belongs in its per-file Blossom URI when the announcement includes a ZIT-09
+mapping.
+
 Optional tags, each at most once:
 
 ```json

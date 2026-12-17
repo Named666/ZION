@@ -17,4 +17,4 @@ export function verifyEvent(event) {
     return id === event.id && schnorr.verify(bytes(event.sig), bytes(event.id), bytes(event.pubkey));
   } catch { return false; }
 }
-export { matchFilters } from './filter.js';
+export { matchFilters } from 'zion/filter';

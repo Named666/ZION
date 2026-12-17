@@ -8,7 +8,7 @@ const WIRE_PROTOCOL_STR = 'WIRE Protocol'; // 13 chars; we still use pstrlen=19 
 const WIRE_HEADER_LEN = 4 + 1; // length + id
 const EXT_MSG_ID = 20; // Extension protocol message id
 
-import { bencode, bdecodePrefix, devlog } from './utils.js';
+import { bencode, bdecodePrefix, devlog } from 'zion/utils.js';
 const WIRE_MSG_NAME = {
     0: 'CHOKE',
     1: 'UNCHOKE',

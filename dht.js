@@ -1,16 +1,16 @@
-import { EventEmitter } from './event-emitter.js';
-import { WebRTCManager } from "./webrtc.js";
-import { fetchRelayInformation, relayIdentity } from './nips/11.js';
-import { readRelayList } from './nips/65.js';
-import { createDeletionRequest } from './nips/09.js';
-import { createNipAcEventTemplate } from './nips/ac.js';
-import { RoutingTable } from './routing.js';
-import { Wire } from './wire.js';
-import { devlog, toHex } from './utils.js';
-import { Torrent } from './torrent.js';
-import { createTorrent, parseTorrentMagnet } from './magnet.js';
-import { TorrentRoutes } from './torrent-routes.js';
-import { Relay, SimplePool, compareEvents, verifyEvent, nip19 } from './tools.js';
+import { EventEmitter } from 'zion/event-emitter.js';
+import { WebRTCManager } from "zion/webrtc.js";
+import { fetchRelayInformation, relayIdentity } from 'zion/nip11';
+import { readRelayList } from 'zion/nip65';
+import { createDeletionRequest } from 'zion/nip09';
+import { createNipAcEventTemplate } from 'zion/nips/ac.js';
+import { RoutingTable } from 'zion/routing.js';
+import { Wire } from 'zion/wire.js';
+import { devlog, toHex } from 'zion/utils.js';
+import { Torrent } from 'zion/torrent.js';
+import { createTorrent, parseTorrentMagnet } from 'zion/magnet.js';
+import { TorrentRoutes } from 'zion/torrent-routes.js';
+import { Relay, SimplePool, compareEvents, verifyEvent, nip19 } from 'zion/tools';
 import {
     createPing,
     createPong,
@@ -18,7 +18,7 @@ import {
     createAnswer,
     createCandidate,
     createAnnouncement
-} from './signaling.js';
+} from 'zion/signaling.js';
 
 // Distributed Hash Table (DHT) implementation for the torrent network
 export class DHT extends EventEmitter {
@@ -463,6 +463,7 @@ export class DHT extends EventEmitter {
         const torrent = this.torrents.get(id);
         const metadata = { name: torrent?.name, size: torrent?.length, plen: torrent?.pieceLength, ...opts };
         const eventTemplate = createAnnouncement(myPubkey, id, Math.floor(Date.now() / 1000), metadata);
+        if (torrent?.blossomURI) eventTemplate.tags.push(['blossom', torrent.name, torrent.blossomURI]);
         const signed = await this._signAndPublish(eventTemplate);
         if (signed && signed.id) {
             this.myAnnouncements.set(id, {
@@ -635,6 +636,12 @@ export class DHT extends EventEmitter {
         const existingSeed = this.torrents.get(info_hash);
         if (existingSeed && !existingSeed.destroyed) {
             devlog('[DHT] seed: torrent already tracked, re-attaching:', info_hash.slice(0, 12));
+            if (opts.blossomURI) {
+                if (!existingSeed.metadataReady) existingSeed.setMetadataFromBuffer(rawTorrentBytes);
+                if (!existingSeed.isComplete()) await existingSeed.importFiles(files);
+                existingSeed.blossomURI = opts.blossomURI;
+                await this.announce(info_hash);
+            }
             this._attachExistingPeers(existingSeed);
             return existingSeed;
         }
@@ -653,6 +660,7 @@ export class DHT extends EventEmitter {
 
         this.torrents.set(info_hash, torrent);
 
+        if (opts.blossomURI) torrent.blossomURI = opts.blossomURI;
         // Announce on Nostr DSHT (kind 30600)
         await this.announce(info_hash);
         torrent.magnet = this.magnetLink(info_hash);

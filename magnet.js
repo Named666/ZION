@@ -1,4 +1,8 @@
-// Parse a magnet URL and return the info_hash (hex string, including any prefix)
+import { sha256 as digestSha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { bencode } from 'zion/utils.js';
+
+// Parse a ZION magnet and return the 64-character torrent info hash.
 export function parseMagnet(magnetUrl) {
   if (typeof magnetUrl !== 'string') return null;
   try {
@@ -57,9 +61,10 @@ export function torrentMagnet(hash, { name, author, relays = [] } = {}) {
   return link;
 }
 
-// Minimal B‑encode serializer
-// Full B‑encode serializer (returns string; we encode to Uint8Array below)
-import { bencode } from './utils.js';
+// A torrent ID commits to its canonical info dictionary, including piece digests.
+export function computeTorrentInfoHash(info) {
+  return bytesToHex(digestSha256(bencode(info)));
+}
 
 // join async iterators
 async function* join (streams) {
@@ -68,7 +73,7 @@ async function* join (streams) {
   }
 }
 
-// compute SHA‑1 for each piece (32 bytes, per .torrent spec)
+// ZION piece digests are 32-byte SHA-256 values.
 export async function sha256(buf) {
   const hash = await crypto.subtle.digest('SHA-256', buf);
   return new Uint8Array(hash);
@@ -159,11 +164,7 @@ export async function createTorrent(files, opts = {}, onProgress) {
   // bencode() returns a Uint8Array; use it directly as the torrent bytes.
   const be = bencode(meta);
   const beBuf = be;
-  // Hash the raw bencoded 'info' dictionary bytes
-  const infoBencoded = bencode(info);
-  const infoHashBuf = await sha256(infoBencoded);
-  // Add 1-byte prefix for type designation (e.g., 0x00 for default Torrent, 0x02 and 0x03 for secp256k1/pubkey-based IDs for user profiles)
-  const info_hash = Array.from(new Uint8Array(infoHashBuf), b => b.toString(16).padStart(2, '0')).join('');
+  const info_hash = computeTorrentInfoHash(info);
   let magnet = `magnet:?xt=urn:btih:${info_hash}&dn=${encodeURIComponent(name)}`;
   let trackers = [];
   if (opts.trackers && Array.isArray(opts.trackers)) {

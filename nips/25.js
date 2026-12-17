@@ -16,7 +16,7 @@ export function reaction(target, content = '+', relay = '') {
     return { kind: 7, content, tags, created_at: Math.floor(Date.now() / 1000) };
 }
 
-import { finalizeEvent } from '../tools.js';
+import { finalizeEvent } from 'zion/tools';
 
 export function finishReactionEvent(template, reacted, secretKey) {
     if (!reacted || !/^[0-9a-f]{64}$/.test(reacted.id) || !/^[0-9a-f]{64}$/.test(reacted.pubkey)) throw new TypeError('Invalid reaction target');

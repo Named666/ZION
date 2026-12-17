@@ -264,8 +264,9 @@ Rules:
 - `total_size` is advisory. The receiver MUST use the actual length of the bytes
   appended after the bencoded dictionary and MUST bound it (RECOMMENDED: 4 MiB).
 - The data is the full bencoded outer metadata dictionary from ZIT-02. The
-  receiver MUST decode it, recompute the info hash, and reject it if the hash
-  does not match the requested content identifier.
+  receiver MUST decode it, recompute SHA-256 of the canonical bencoded `info`
+  dictionary, and reject the metadata if the digest differs from the requested
+  torrent identifier.
 - A peer that does not have metadata for the requested torrent SHOULD send a
   reject rather than silence.
 - A receiver MUST NOT use `total_size` to allocate an unbounded buffer.

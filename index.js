@@ -1,102 +1,103 @@
 // Public ZION torrent and Nostr entry point.
-import { fetchRelayInformation } from './nips/11.js';
-export { Torrent } from './torrent.js';
-import { DHT } from './dht.js';
+import { fetchRelayInformation } from 'zion/nip11';
+export { Torrent } from 'zion/torrent.js';
+import { DHT } from 'zion/dht.js';
 export { DHT };
-export { WebRTCManager } from './webrtc.js';
-export { File } from './file.js';
-export { createTorrent, parseMagnet, parseTorrentMagnet, torrentMagnet, createRoom } from './magnet.js';
-export { Wire, WIRE_MSG } from './wire.js';
-export { RoutingTable } from './routing.js';
-export { toBase64Url, fromBase64Url, toBuffer, fromHex, toHex, devlog, bencode, bdecode } from './utils.js';
+export { WebRTCManager } from 'zion/webrtc.js';
+export { File } from 'zion/file.js';
+export { createTorrent, parseMagnet, parseTorrentMagnet, torrentMagnet, createRoom } from 'zion/magnet.js';
+export { createFolderBlob } from 'zion/folder-blob.js';
+export { Wire, WIRE_MSG } from 'zion/wire.js';
+export { RoutingTable } from 'zion/routing.js';
+export { toBase64Url, fromBase64Url, toBuffer, fromHex, toHex, devlog, bencode, bdecode } from 'zion/utils.js';
 
 // Export Nostr-related modules for integration
-export { Relay } from './tools.js';
-export { SimplePool } from './tools.js';
-export { kinds } from './tools.js';
+export { Relay } from 'zion/tools';
+export { SimplePool } from 'zion/tools';
+export { kinds } from 'zion/tools';
 export {
   compareEvents, sortEvents, validateEvent, verifiedSymbol, utils, fj,
   getEventHash, getPublicKey, generateSecretKey, finalizeEvent
-} from './tools.js';
+} from 'zion/tools';
 export { matchFilters, serializeEvent, verifyEvent } from './nostr-core.mjs';
-export { matchFilter, mergeFilters, getFilterLimit } from './filter.js';
-export { parseReferences } from './references.js';
-export * as nip01 from './nips/01.js';
-export * as nip02 from './nips/02.js';
-export * as nip03 from './nips/03.js';
-export * as nip04 from './nips/04.js';
-export * as nip05 from './nips/05.js';
-export * as nip06 from './nips/06.js';
-export * as nip07 from './nips/07.js';
-export * as nip08 from './nips/08.js';
-export * as nip09 from './nips/09.js';
-export * as nip10 from './nips/10.js';
-export * as nip11 from './nips/11.js';
-export * as nip12 from './nips/12.js';
-export * as nip13 from './nips/13.js';
-export * as nip14 from './nips/14.js';
-export * as nip16 from './nips/16.js';
-export * as nip17 from './nips/17.js';
-export * as nip18 from './nips/18.js';
-export * as nip19 from './nips/19.js';
-export * as nip20 from './nips/20.js';
-export * as nip21 from './nips/21.js';
-export * as nip22 from './nips/22.js';
-export * as nip23 from './nips/23.js';
-export * as nip24 from './nips/24.js';
-export * as nip25 from './nips/25.js';
-export * as nip27 from './nips/27.js';
-export * as nip28 from './nips/28.js';
-export * as nip29 from './nips/29.js';
-export * as nip30 from './nips/30.js';
-export * as nip31 from './nips/31.js';
-export * as nip33 from './nips/33.js';
-export * as nip34 from './nips/34.js';
-export * as nip36 from './nips/36.js';
-export * as nip37 from './nips/37.js';
-export * as nip38 from './nips/38.js';
-export * as nip39 from './nips/39.js';
-export * as nip42 from './nips/42.js';
-export * as nip44 from './nips/44.js';
-export * as nip45 from './nips/45.js';
-export * as nip46 from './nips/46.js';
-export * as nip47 from './nips/47.js';
-export * as nip49 from './nips/49.js';
-export * as nip50 from './nips/50.js';
-export * as nip51 from './nips/51.js';
-export * as nip53 from './nips/53.js';
-export * as nip54 from './nips/54.js';
-export * as nip55 from './nips/55.js';
-export * as nip56 from './nips/56.js';
-export * as nip57 from './nips/57.js';
-export * as nip58 from './nips/58.js';
-export * as nip59 from './nips/59.js';
-export * as nip65 from './nips/65.js';
-export * as nip69 from './nips/69.js';
-export * as nip70 from './nips/70.js';
-export * as nip71 from './nips/71.js';
-export * as nip72 from './nips/72.js';
-export * as nip75 from './nips/75.js';
-export * as nip77 from './nips/77.js';
-export * as nip84 from './nips/84.js';
-export * as nip88 from './nips/88.js';
-export * as nip89 from './nips/89.js';
-export * as nip90 from './nips/90.js';
-export * as nip92 from './nips/92.js';
-export * as nip94 from './nips/94.js';
-export * as nip95 from './nips/95.js';
-export * as nip96 from './nips/96.js';
-export * as nip98 from './nips/98.js';
-export * as nipad from './nips/ad.js';
-export * as nip99 from './nips/99.js';
-export * as nipb7 from './nips/b7.js';
+export { matchFilter, mergeFilters, getFilterLimit } from 'zion/filter';
+export { parseReferences } from 'zion/references.js';
+export * as nip01 from 'zion/nip01';
+export * as nip02 from 'zion/nip02';
+export * as nip03 from 'zion/nip03';
+export * as nip04 from 'zion/nips/04.js';
+export * as nip05 from 'zion/nip05';
+export * as nip06 from 'zion/nips/06.js';
+export * as nip07 from 'zion/nips/07.js';
+export * as nip08 from 'zion/nip08';
+export * as nip09 from 'zion/nip09';
+export * as nip10 from 'zion/nip10';
+export * as nip11 from 'zion/nip11';
+export * as nip12 from 'zion/nip12';
+export * as nip13 from 'zion/nip13';
+export * as nip14 from 'zion/nip14';
+export * as nip16 from 'zion/nip16';
+export * as nip17 from 'zion/nips/17.js';
+export * as nip18 from 'zion/nip18';
+export * as nip19 from 'zion/nip19';
+export * as nip20 from 'zion/nip20';
+export * as nip21 from 'zion/nip21';
+export * as nip22 from 'zion/nips/22.js';
+export * as nip23 from 'zion/nip23';
+export * as nip24 from 'zion/nip24';
+export * as nip25 from 'zion/nip25';
+export * as nip27 from 'zion/nip27';
+export * as nip28 from 'zion/nips/28.js';
+export * as nip29 from 'zion/nips/29.js';
+export * as nip30 from 'zion/nip30';
+export * as nip31 from 'zion/nip31';
+export * as nip33 from 'zion/nip33';
+export * as nip34 from 'zion/nip34';
+export * as nip36 from 'zion/nip36';
+export * as nip37 from 'zion/nip37';
+export * as nip38 from 'zion/nip38';
+export * as nip39 from 'zion/nips/39.js';
+export * as nip42 from 'zion/nip42';
+export * as nip44 from 'zion/nips/44.js';
+export * as nip45 from 'zion/nips/45.js';
+export * as nip46 from 'zion/nips/46.js';
+export * as nip47 from 'zion/nips/47.js';
+export * as nip49 from 'zion/nips/49.js';
+export * as nip50 from 'zion/nip50';
+export * as nip51 from 'zion/nip51';
+export * as nip53 from 'zion/nip53';
+export * as nip54 from 'zion/nips/54.js';
+export * as nip55 from 'zion/nip55';
+export * as nip56 from 'zion/nip56';
+export * as nip57 from 'zion/nips/57.js';
+export * as nip58 from 'zion/nips/58.js';
+export * as nip59 from 'zion/nips/59.js';
+export * as nip65 from 'zion/nip65';
+export * as nip69 from 'zion/nip69';
+export * as nip70 from 'zion/nip70';
+export * as nip71 from 'zion/nip71';
+export * as nip72 from 'zion/nip72';
+export * as nip75 from 'zion/nips/75.js';
+export * as nip77 from 'zion/nips/77.js';
+export * as nip84 from 'zion/nip84';
+export * as nip88 from 'zion/nip88';
+export * as nip89 from 'zion/nip89';
+export * as nip90 from 'zion/nip90';
+export * as nip92 from 'zion/nip92';
+export * as nip94 from 'zion/nip94';
+export * as nip95 from 'zion/nip95';
+export * as nip96 from 'zion/nip96';
+export * as nip98 from 'zion/nips/98.js';
+export * as nipad from 'zion/nips/ad.js';
+export * as nip99 from 'zion/nips/99.js';
+export * as nipb7 from 'zion/nips/b7.js';
 
 // Export NIP-AC WebRTC signaling helpers
 export {
   createPing, createPong, createConnectRequest, createOffer, createAnswer,
   createCandidate, createAnnouncement, createDeletionRequest,
   decodeSDP, encodeSDP
-} from './signaling.js';
+} from 'zion/signaling.js';
 class NostrClient extends DHT {
     constructor(input, options = {}) {
         const relayInput = Array.isArray(input) || (typeof input === 'string' && /^wss?:\/\//i.test(input));
@@ -252,8 +253,8 @@ export function NostrDSHT(input, options) {
 NostrDSHT.prototype = NostrClient.prototype;
 export class ZION extends NostrClient {}
 
-export { createBrowserServer, registerSW } from './browserServer.js';
-export { deriveSharedKey, encryptWithSharedKey, decryptWithSharedKey } from './encryption.js';
+export { createBrowserServer, registerSW } from 'zion/browserServer.js';
+export { deriveSharedKey, encryptWithSharedKey, decryptWithSharedKey } from 'zion/encryption.js';
 export function getDefaultServiceWorkerURL() {
     return new URL('./sw-zion.js', import.meta.url).href;
 }

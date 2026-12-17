@@ -9,7 +9,7 @@ import { concatBytes, hexToBytes, randomBytes } from '@noble/hashes/utils.js';
 import { base64 } from '@scure/base';
 
 const utf8 = new TextEncoder();
-const text = new TextDecoder('utf-8', { fatal: true });
+const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const maxPlaintext = 0xffffffff;
 
 function privateBytes(secret) {

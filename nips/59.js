@@ -1,6 +1,6 @@
 // NIP-59 seal and gift-wrap construction, independent of client SDK code.
-import { getConversationKey, v2 as nip44 } from './44.js';
-import { finalizeEvent, getEventHash, getPublicKey, generateSecretKey } from '../tools.js';
+import { getConversationKey, v2 as nip44 } from 'zion/nips/44.js';
+import { finalizeEvent, getEventHash, getPublicKey, generateSecretKey } from 'zion/tools';
 import { verifyEvent } from '../nostr-core.mjs';
 
 const now = () => Math.floor(Date.now() / 1000);

@@ -22,7 +22,8 @@ The integration keeps three identifiers distinct:
    node ID and determines its placement on the 256-bit ring.
 2. A ZION torrent `info_hash` is 32 bytes (64 lowercase hex characters),
    computed as `SHA-256(bencode(info))` per ZIT-02.
-3. A Blossom blob hash is 32 bytes (64 lowercase hex characters), computed as
+3. The Blossom blob identifier, called `file_sha256` here, is 32 bytes (64
+   lowercase hex characters), computed as
    `SHA-256(exact file bytes)` per BUD-01.
 
 All three fit the 256-bit namespace, but their values have different meanings.
@@ -87,6 +88,22 @@ literal values. This extension uses standard Blossom URIs and does not require
 any changes to Blossom servers. Until this association is implemented and
 published, a client MUST NOT infer a Blossom URI from the torrent `info_hash`.
 
+### 2.1 Folders
+
+A folder can be serialized into a single binary blob, such as an archive. A
+client can upload those bytes to Blossom and seed the same binary as a
+single-file ZION torrent. For a folder blob exposed as `.bin`, use
+`blossom:<sha256>.bin[?params]`, where `sha256` is the digest of the serialized
+bytes. The mapping's path is the binary file's name in the verified torrent
+metadata, and `sz`, when present, is the serialized byte length. The ZION
+`info_hash` still hashes the canonical torrent `info` dictionary.
+
+A folder can also be seeded as a native multi-file ZION torrent. Its Blossom
+mappings refer to the individual files and their digests. A binary containing
+the whole folder has its own digest and cannot be used as the per-file
+mapping for a member. The `.bin` suffix identifies a generic binary and does
+not specify a folder serialization format.
+
 ## 3. Blossom interoperability profile
 
 ### 3.1 Retrieval (BUD-01)
@@ -100,9 +117,7 @@ proof that the later GET will succeed or return valid bytes.
 Treat responses individually: `401` and `403` indicate access/policy failure;
 `404` means that candidate does not have the blob; `429` and `503` may be
 temporary; redirects and range responses must be handled according to BUD-01
-and the browser's CORS policy. Do not interpret every non-404 response as
-"present." BUD-01 range support is a server capability to test, not an
-assumption for the fallback path.
+and the browser's CORS policy. Do not interpret every non-404 response as`r`n"present." BUD-01 range support is a server capability to test, not an`r`nassumption for the fallback path.
 
 For the first implementation, retrieve the complete file. Check the expected
 length when known, compute SHA-256 over the exact bytes, compare it with the

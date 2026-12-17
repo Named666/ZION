@@ -28,7 +28,7 @@ The local torrent record SHOULD contain:
 
 | Field | Meaning |
 | --- | --- |
-| `info_hash` | 64-hex content identifier |
+| `info_hash` | 64-hex ZIT-02 torrent metadata identifier |
 | `metadata` | Raw bencoded metadata, once known |
 | `piece_length` | Bytes per piece from metadata |
 | `total_pieces` | `ceil(total_length / piece_length)` |

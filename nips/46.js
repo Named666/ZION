@@ -1,7 +1,7 @@
 // NIP-46 remote signing helpers and client implementation.
-import { SimplePool, finalizeEvent, generateSecretKey, getPublicKey } from '../tools.js';
-import { encrypt as nip04Encrypt, decrypt as nip04Decrypt } from './04.js';
-import { getConversationKey, v2 as nip44 } from './44.js';
+import { SimplePool, finalizeEvent, generateSecretKey, getPublicKey } from 'zion/tools';
+import { encrypt as nip04Encrypt, decrypt as nip04Decrypt } from 'zion/nips/04.js';
+import { getConversationKey, v2 as nip44 } from 'zion/nips/44.js';
 import { verifyEvent } from '../nostr-core.mjs';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 

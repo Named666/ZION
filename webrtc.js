@@ -1,6 +1,6 @@
 // webrtc.js
-import { toBase64Url, fromBase64Url, devlog } from './utils.js';
-import { nip19 } from './tools.js';
+import { toBase64Url, fromBase64Url, devlog } from 'zion/utils.js';
+import { nip19 } from 'zion/tools';
 
 function normKey(k) {
     if (!k || typeof k !== 'string') return k;

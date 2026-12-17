@@ -1,4 +1,4 @@
-import { nip19, decode, BECH32_REGEX } from './19.js';
+import { nip19, decode, BECH32_REGEX } from 'zion/nip19';
 
 export function parseURI(uri) {
     if (typeof uri !== 'string' || !/^nostr:/i.test(uri)) throw new TypeError('Expected nostr URI');

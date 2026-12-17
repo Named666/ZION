@@ -1,5 +1,5 @@
-import { EventEmitter } from './event-emitter.js';
-import { MediaStream, supportsMediaSource, renderMedia } from './mediastream.js';
+import { EventEmitter } from 'zion/event-emitter.js';
+import { MediaStream, supportsMediaSource, renderMedia } from 'zion/mediastream.js';
 
 /**
  * FileIterator - WebTorrent-compatible async iterator for streaming file data

@@ -1,5 +1,5 @@
 // NIP-17 private messages are kind-14 rumors carried inside NIP-59 gift wraps.
-import * as nip59 from './59.js';
+import * as nip59 from 'zion/nips/59.js';
 
 export function wrapEvent(senderPrivateKey, recipient, message, conversationTitle, replyTo, createdAt = Math.floor(Date.now() / 1000)) {
     if (!recipient || typeof recipient.publicKey !== 'string' || !/^[0-9a-f]{64}$/.test(recipient.publicKey)) throw new TypeError('Expected NIP-17 recipient public key');

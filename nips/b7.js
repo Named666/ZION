@@ -9,7 +9,20 @@ export const normalizeServerTag = server => { if(server instanceof URL) return s
 export const areServersEqual = (a,b) => normalizeServerTag(a)===normalizeServerTag(b);
 export const getBlobSize = blob => blob?.size ?? blob?.byteLength ?? 0;
 export const getBlobType = blob => blob?.type || '';
-export const computeBlobSha256 = async blob => bytesToHex(sha256(blob instanceof Uint8Array ? blob : new Uint8Array(await blob.arrayBuffer())));
+// Blossom addresses the exact blob bytes. Use the same value across mirrors.
+export async function computeBlobSha256(blob) {
+  if (blob instanceof Uint8Array) return bytesToHex(sha256(blob));
+  if (typeof blob.stream !== 'function') return bytesToHex(sha256(new Uint8Array(await blob.arrayBuffer())));
+  const digest = sha256.create();
+  for await (const chunk of blob.stream()) digest.update(chunk);
+  return bytesToHex(digest.digest());
+}
+
+export function formatBlossomURI(hash, extension = 'bin', params) {
+  if (!hex64(hash) || !/^[a-z0-9]+$/i.test(extension)) throw new TypeError('Invalid Blossom blob reference');
+  const query = new URLSearchParams(params).toString();
+  return `blossom:${hash.toLowerCase()}.${extension.toLowerCase()}${query ? '?' + query : ''}`;
+}
 export const getHashFromURL = value => { try { const part=new URL(value,'https://invalid/').pathname.split('/').pop().split('.')[0]; return hex64(part)?part.toLowerCase():null; } catch { return null; } };
 export const getBlobTypeFromURL = value => { try { return value.pathname.split('.').pop() || ''; } catch { return ''; } };
 export const getExtension = mime => ({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','audio/mpeg':'mp3'})[String(mime).toLowerCase()] || '';
@@ -35,7 +48,7 @@ let fetcher=globalThis.fetch?.bind(globalThis);
 export function useFetchImplementation(fn) { if(typeof fn!=='function') throw new TypeError('Expected fetch implementation'); fetcher=fn; }
 async function call(server,path,init={}) { if(!fetcher) throw new Error('fetch is unavailable'); const response=await fetcher(new URL(path,normalize(server)),init); if(!response.ok) throw new Error(`Blossom request failed (${response.status})`); return response; }
 export async function uploadBlob(server,blob,opts={}) { const hash=await computeBlobSha256(blob); const headers={'X-SHA-256':hash,'Content-Type':getBlobType(blob)||'application/octet-stream'}; if(opts.authorization) headers.Authorization=encodeAuthorizationHeader(opts.authorization); const res=await call(server,'/upload',{method:'PUT',headers,body:blob,signal:opts.signal}); return res.json(); }
-export async function downloadBlob(server,hash,opts={}) { if(!hex64(hash)) throw new TypeError('Expected SHA-256 hash'); const headers=opts.authorization?{Authorization:encodeAuthorizationHeader(opts.authorization)}:{}; return call(server,`/${hash}`,{headers,signal:opts.signal}); }
+export async function downloadBlob(server,hash,opts={}) { if(!hex64(hash)) throw new TypeError('Expected SHA-256 hash'); const headers=opts.authorization?{Authorization:encodeAuthorizationHeader(opts.authorization)}:{}; return call(server,`/${hash}${opts.extension?'.'+String(opts.extension).replace(/^\./,''):''}`,{headers,signal:opts.signal}); }
 export async function listBlobs(server,pubkey,opts={}) { const url=new URL(`/list/${pubkey}`,normalize(server)); for(const k of ['cursor','limit','since','until']) if(opts[k]!=null) url.searchParams.set(k,String(opts[k])); const response=await call(server,url.pathname+url.search,{signal:opts.signal}); return response.json(); }
 export async function* iterateBlobs(server,pubkey,opts={}) { let cursor=opts.cursor; while(true) { const page=await listBlobs(server,pubkey,{...opts,cursor}); if(!page.length) return; yield page; if(opts.limit&&page.length<opts.limit) return; cursor=page.at(-1)?.sha256; if(!cursor) return; } }
 export async function deleteBlob(server,hash,opts={}) { if(!hex64(hash)) throw new TypeError('Expected SHA-256 hash'); const headers=opts.authorization?{Authorization:encodeAuthorizationHeader(opts.authorization)}:{}; const res=await call(server,`/${hash}`,{method:'DELETE',headers,signal:opts.signal}); return res.ok; }

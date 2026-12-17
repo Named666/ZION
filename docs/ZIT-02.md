@@ -116,6 +116,18 @@ info_hash = SHA-256(bencode(info))
 metadata dictionary. The digest is 32 bytes and is serialized as 64 lowercase
 hex characters.
 
+The `file_sha256` used by Blossom is SHA-256 of one file's exact bytes. A one-piece
+single-file torrent has that same value in its sole piece digest. Its
+`info_hash` still commits to the full `info` dictionary, including the filename,
+length, piece length, and piece digest. Renaming the file in the torrent or
+changing the piece length changes the `info_hash` while preserving `file_sha256`.
+See ZIT-09 for the per-file mapping between the two identifiers.
+
+A folder serialized as a single binary is a single file for these rules. Its
+`file_sha256` covers the serialized bytes. A native multi-file torrent instead
+commits to the layout and piece digests of the individual files through its
+`info` dictionary. See ZIT-09 §2.1 for the Blossom mapping in both cases.
+
 A receiver MUST recompute this hash from received metadata and MUST reject the
 metadata if it differs from the identifier it requested. This check is the
 root of content integrity in ZION.
@@ -275,7 +287,7 @@ Content (17 bytes, UTF-8 `Hello from ZION!\n`):
 48656c6c6f2066726f6d205a494f4e210a
 ```
 
-SHA-256 of the content, which is the only piece digest:
+File SHA-256 (`file_sha256`), also the only piece digest:
 
 ```text
 1dd215c53560dfa4010ab84d174ebfdc82e4916f54125bbffd9c7187a0bb4a6f
@@ -296,7 +308,7 @@ Canonical bencoded `info` bytes:
 64363a6c656e67746869313765343a6e616d65393a68656c6c6f2e74787431323a7069656365206c656e67746869313633383465363a70696563657333323a1dd215c53560dfa4010ab84d174ebfdc82e4916f54125bbffd9c7187a0bb4a6f65
 ```
 
-Info hash:
+Torrent info hash (`info_hash`):
 
 ```text
 12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64

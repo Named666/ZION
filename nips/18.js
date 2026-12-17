@@ -1,4 +1,4 @@
-import { isProtected } from './70.js';
+import { isProtected } from 'zion/nip70';
 
 export function repost(note, relay) {
     if (note.kind !== 1 || !/^wss?:$/.test(new URL(relay).protocol)) throw new TypeError('Expected note and relay');
@@ -9,7 +9,7 @@ export function repost(note, relay) {
     };
 }
 
-import { finalizeEvent } from '../tools.js';
+import { finalizeEvent } from 'zion/tools';
 import { verifyEvent } from '../nostr-core.mjs';
 
 export function finishRepostEvent(template, reposted, relayURL, secretKey) {
