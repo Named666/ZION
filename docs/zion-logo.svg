@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">ZION</title>
+  <desc id="desc">A turquoise mountain shaped like a code wizard hat, with brackets and a dripping brim.</desc>
+  <path fill="#00e6c3" d="M37 354 129 211q5-8 14-11l46-14L261 63q12-19 25 0l66 98 17-4q10-2 15 7l44 78 21 7q8 3 12 10l45 92q27 8 14 34-8 17-29 7-38-19-55-4-13 12-9 39 5 31-10 44-17 15-36 5-17-9-15-31 3-30-8-34-12-5-43 16-36 25-70 25-36 0-71-25-31-21-44-16-11 4-8 34 2 22-15 31-19 10-36-5-15-13-10-44 4-27-9-39-17-15-55 4-21 10-29-7-13-26 14-34Z"/>
+  <path fill="#000" d="m205 207 58-91q9-14 18 0l57 85-59-42-22 24-13-16Z"/>
+  <path fill="#000" d="m192 260-39 31 39 31-11 15-55-42v-9l55-42Zm72-26 18 5-38 112-18-5Zm28 26 11-16 55 42v9l-55 42-11-15 39-31Z"/>
+</svg>
