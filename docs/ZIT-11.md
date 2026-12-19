@@ -243,6 +243,56 @@ not identify or verify object bytes. Clients MUST use the existing URL and
 content verification rules when retrieving content and apply their normal
 content handling and safety policies.
 
+## 6. Reference implementation notes
+
+Non-normative. These notes describe the JavaScript reference implementation at
+commit `9c6ad7a` ("Typed objects").
+
+### 6.1 Module `typed-object.js`
+
+The module is importable as `zion/typed-object.js` through the package's
+`./*.js` export pattern. `index.js` does not re-export it.
+
+- `typedObjectTag(category, handle)` returns `["type", category, handle]`.
+  It throws a `TypeError` ("Expected a ZIT-11 category and non-empty handle")
+  if `category` is not one of the twelve categories in §1.1 (`package`,
+  `emoji`, `audio`, `image`, `video`, `html`, `js`, `css`, `app`, `site`,
+  `file`, `other`) or if `handle` is not a non-empty string.
+- `readTypedObject(event)` returns `{ category, handle }` or `null`. It
+  returns `null` unless the event is kind `30600` and has exactly one `type`
+  tag, and that tag has exactly three elements, a known category, and a
+  non-empty string handle. It does not verify the event signature.
+
+### 6.2 Publishing
+
+- `seed(inputFiles, opts)` accepts `opts.object = { category, handle }`. The
+  value is validated with `typedObjectTag` before seeding, stored on the
+  torrent as `typedObject`, and copied into later announcements as
+  `metadata.object`.
+- `createAnnouncement` in `signaling.js` adds
+  `typedObjectTag(metadata.object.category, metadata.object.handle)` when
+  `metadata.object` is set. The tag is appended after `m`, `name`, `size`,
+  and `plen`.
+- Re-seeding a torrent that is already tracked with an `opts.object` whose
+  category or handle differs from the stored `typedObject` throws
+  "This torrent already has a different typed object". This enforces the
+  single-association rule of §1.2 within one running client only.
+- Re-seeding with `opts.object` or `opts.blossomURI` re-announces the torrent.
+
+### 6.3 Reading
+
+The discovery path (`torrent-routes.js`) does not read or match `type` tags.
+Typed-object resolution, including the `nostr://` site and web-file paths in
+ZIT-12 §4, is not implemented in the reference client. `readTypedObject` is
+available for callers that do their own matching.
+
+### 6.4 Announcement `d` value
+
+`createAnnouncement` still writes `["d", identifier]` and
+`["x", identifier, "sha256"]` with the same identifier, the torrent
+infohash. The reference publisher therefore cannot yet emit a `d` value that
+is a separate handle, although §2 and ZIT-06 allow it.
+
 ## References
 
 - [ZIT-01: ZION Protocol Core](../frontend/node_modules/zion/docs/ZIT-01.md)
