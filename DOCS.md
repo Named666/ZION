@@ -25,7 +25,7 @@ ZION is a JavaScript Nostr toolkit with an additional browser peer-to-peer conte
 | [ZIT-06](docs/ZIT-06.md) | Discovery, announcement replacement and retraction | `dht.js`, `signaling.js`, `nips/09.js` | `protocol.html`, `architecture.html` |
 | [ZIT-07](docs/ZIT-07.md) | Relay publication plus Chord DSHT identity, 256-bit placement, and nested locality tiers | `dht.js`, `routing.js`, `nips/65.js`, `tools.js` | `protocol.html`, `architecture.html` |
 | [ZIT-08](docs/ZIT-08.md) | Optional encryption helper and browser serving profile | `encryption.js`, `browserServer.js`, `sw-zion.js` | `api.html`, `architecture.html` |
-| [ZIT-13](docs/ZIT-13.md) | Chord-DSHT storage ring, author placement, `dsht_view`, signed storage proofs, peer federation | Relay side: zion-relay `src/core/dsht.c`, `src/storage/storage_dsht.c` | — |
+| [ZIT-13](docs/ZIT-13.md) | Chord-DSHT storage ring, author placement, NIP-77 reconciliation, peer federation | Relay side: zion-relay `src/core/dsht.c`, `src/storage/storage_dsht.c` | — |
 | [ZIT-14](docs/ZIT-14.md) | Web of trust relay admission, vouching, bans, signed relay-hint admission | Relay side: zion-relay `src/nips/wot.c`, `src/storage/storage_participants.c` | — |
 | [ZIT-15](docs/ZIT-15.md) | Private direct message admission (NIP-17/NIP-59), participant-only reads, isolation from replication | Relay side: zion-relay `src/nips/nip17.c` | — |
 

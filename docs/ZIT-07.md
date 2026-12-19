@@ -20,8 +20,8 @@ The relay DSHT handles distributed lookup and placement; ZION consumes those
 results and retains responsibility for validating events, content metadata,
 and pieces.
 
-Relay-side Chord-DSHT storage, placement by author, the `dsht_view` ring
-commitment, signed storage proofs, and peer federation are defined in ZIT-13.
+Relay-side Chord-DSHT storage, placement by author, NIP-77 reconciliation,
+and peer federation are defined in ZIT-13.
 Relay admission by web of trust is ZIT-14. This document covers the client
 side and the identity, coordinate, and latency-tier contract shared by both.
 
@@ -155,19 +155,21 @@ discovers by infohash, by handle, or by both:
 ```json
 [
   {"kinds": [30600, 5], "#x": ["<infohash>", "..."]},
-  {"kinds": [30600, 5], "#d": ["<handle>", "..."], "authors": ["<author>"]}
+  {"kinds": [30600, 5], "#a": ["30600:<author>:<handle>", "..."]}
 ]
 ```
 
 - `#x` is content-addressed lookup by the exact SHA-256 infohash. `x` always
   carries the infohash.
-- `#d` is handle-addressed lookup. `d` is the author's handle and defaults to
-  the infohash. A mutable handle keeps its `d` while its `x` changes on
-  republish, so a handle lookup finds the current snapshot.
-- The `authors` constraint is RECOMMENDED for handle lookup.
+- `#a` is handle-addressed lookup by the author-scoped coordinate
+  `30600:<author>:<d>`. `d` is the author's handle and defaults to the
+  infohash. A mutable handle keeps its `d` while its `x` changes on
+  republish, so a handle lookup finds the current snapshot. Because the
+  coordinate names the author, handles never collide across authors. A bare
+  `#d` filter MUST NOT be relied on for handle lookup.
 
-Every torrent announcement and retraction carries both `x` and `d` (ZIT-06
-§1.1), so either filter delivers both kinds.
+Every torrent retraction is a NIP-09 deletion request carrying `a`, `x`, and
+`k` = `30600` (ZIT-06 §1.1), so either filter delivers both kinds.
 
 Implementation note (commit `9c6ad7a`, non-normative). The reference client
 subscribes with
@@ -179,7 +181,7 @@ subscribes with
 ]
 ```
 
-This is an implementation gap. It never looks up announcements by `#d`, and
+This is an implementation gap. It never looks up announcements by handle (`#a`), and
 its kind `5` retractions carry `d` (set to the infohash) but no `x` tag, so a
 subscriber filtering kind `5` by `#x` does not receive them. The gap is to be
 aligned in code later.
@@ -246,9 +248,10 @@ A retraction SHOULD be published to:
 3. The relay on which the rejected `connect` arrived, when the retraction is a
    rejection response.
 
-Every torrent retraction MUST carry the infohash in an `x` tag, and the
-announcement's handle in a `d` tag and in its `a` coordinate, so that it
-reaches subscribers looking up by `#x` and subscribers looking up by `#d`
+Every torrent retraction MUST carry the infohash in an `x` tag, the
+announcement's coordinate `30600:<author>:<d>` in an `a` tag, and
+`["k", "30600"]`, so that it
+reaches subscribers looking up by `#x` and subscribers looking up by `#a`
 (ZIT-06 §1.1, §5). At commit `9c6ad7a` the reference retraction carries `d`
 but no `x`; this is a non-normative implementation gap.
 
@@ -488,8 +491,8 @@ A relay that wants to serve ZION clients should:
 3. Treat `30600` as addressable; do not keep multiple current events for the
    same `(pubkey, kind, d)`.
 4. Treat `21600` as ephemeral; do not replay stale signals.
-5. Deliver `5` events to `#x`, `#d`, and `#a` subscribers.
-6. Support `#x`, `#d`, `#p`, and `#e` filters.
+5. Deliver `5` events to `#x`, `#a`, and `#d` subscribers.
+6. Support `#x`, `#a`, `#d`, `#p`, and `#e` filters.
 7. Send `EOSE`, `OK`, `CLOSED`, and `AUTH` with meaningful reasons.
 8. Allow event sizes large enough for SDP offers and answers (at least 64 KiB
    RECOMMENDED).
@@ -529,8 +532,8 @@ A conforming routing implementation:
 4. MUST publish announcements to the author's write relays and topic hints.
 5. MUST publish signals to at least the source relay and fall back to other
    known relays.
-6. MUST publish retractions with an `x` tag (infohash), a `d` tag (handle),
-   and an `a` coordinate so `#x` and `#d` subscribers see them.
+6. MUST publish retractions with an `x` tag (infohash), a `k` tag of
+   `k` = `30600`, and an `a` coordinate so `#x` and `#a` subscribers see them.
 7. SHOULD implement NIP-65 read/write routing and NIP-11 identity discovery.
 8. SHOULD implement exponential backoff for failed publications.
 9. MUST use the Chord DSHT integration and identity/tier rules in §8 when
@@ -675,17 +678,18 @@ Widening lookup. Same five members, with tiers: `M0` tier 3, `M1` tier 1,
 Within a tier the walk goes clockwise from the key's successor; widening adds
 only relays not yet chosen, and an unchoosable relay is skipped.
 
-### 16.5 `dsht_view` v4
+### 16.5 Shared JSON fixture
 
-`dsht_view = hex(SHA256(0x04 || R || sorted member keys))` (ZIT-13 §4).
+The vectors in §16.1–§16.4 are published as
+[`docs/conformance/dsht-ring-vectors.json`](conformance/dsht-ring-vectors.json)
+so that zion-relay (`ctest`) and ZION (`npm test`) check the same values. The
+fixture uses zero-based tier numbers: `0` is `< 36 ms`, `1` is `< 72 ms`, `2`
+is `< 216 ms`, and `3` is global fallback, matching the relay's `ring_tier`.
+In `placements`, `replicas` is `R`, the number of additional clockwise
+holders, so `holders` lists the owner plus `R` backups.
 
-```text
-R = 3, members M0..M4: 610e95dfb92274e267ef8bb447e024e48b115e21f2260da2587f87f24b2c39d9
-R = 0, members M0..M4: 2e20aa1796096bf83ca287215dc4f4bfd79ce48f23e4a4bd31cc5a9e197f4d2c
-R = 3, members M0..M3: 83b28764238198b5f277279ff7a0d68001bc28778fbded5064461f0c713367cd
-```
-
-The same value MUST result for any input order of the member list.
+The `dsht_view` commitment of earlier drafts is no longer normative (ZIT-13
+§4.1).
 
 ## 17. References
 

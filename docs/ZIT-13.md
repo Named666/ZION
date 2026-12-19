@@ -6,8 +6,8 @@
 | Title | Chord-DSHT Storage Ring, Placement, and Peer Federation |
 | Status | Draft |
 | Layer | Control |
-| Requires | ZIT-07, NIP-01, NIP-11, NIP-42 |
-| Depends on | ZIT-07, ZIT-14, NIP-01, NIP-09, NIP-11, NIP-40, NIP-42, NIP-62, NIP-65, NIP-70 |
+| Requires | ZIT-07, NIP-01, NIP-11, NIP-42, NIP-77 |
+| Depends on | ZIT-07, ZIT-14, NIP-01, NIP-09, NIP-11, NIP-40, NIP-42, NIP-62, NIP-65, NIP-70, NIP-77 |
 | Supersedes | — |
 
 ## Abstract
@@ -16,14 +16,13 @@ A Chord-DSHT storage ring is a set of admitted Nostr relays that split the
 public event space by author. Each relay's ring position is the raw 32-byte
 public key it publishes as NIP-11 `self`. An author's events belong to the
 relay whose key is the author's clockwise successor, and to a fixed number of
-the next relays clockwise, which hold copies. Relays prove their identity,
-endpoint, ring view, and store incarnation to each other with a short-lived
-signed kind `36666` event carried in NIP-11, authenticate with NIP-42, and then
-exchange eligible public events as ordinary Nostr `EVENT` messages.
+the next relays clockwise, which hold copies. Relays authenticate with NIP-42
+and reconcile eligible public events with each other using NIP-77 Negentropy,
+then exchange the missing events as ordinary Nostr `EVENT` messages.
 
-This document defines the wire contract: node identity, placement, the ring
-view commitment, the storage proof, peer admission, public eligibility, and
-behavior when membership changes. It does not define storage engines, file
+This document defines the wire contract: node identity, placement, NIP-77
+reconciliation, peer admission, public eligibility, and behavior when
+membership changes. It does not define storage engines, file
 layouts, or thread models. Client-side routing over the same ring is ZIT-07 §8;
 admission of relays into a relay's trust graph is ZIT-14.
 
@@ -43,10 +42,6 @@ as described in RFC 2119.
   the owner. The default is `R = 3`, so each author has up to four holders.
 - **Owner.** The member responsible for an author's key (§3).
 - **Holder.** The owner or one of its `R` clockwise backups.
-- **Store ID.** A 128-bit random identifier, written as 32 lowercase hex
-  characters, that a relay assigns to one incarnation of its storage. A relay
-  that starts from empty or replaced storage MUST use a new store ID.
-- **Canonical relay URL.** The relay URL normalized as in §5.2.
 
 ## 2. Node identity
 
@@ -65,8 +60,8 @@ as described in RFC 2119.
    bytes, in `[0, 2^256 - 1]`, with modulus `2^256` (ZIT-07 §8.1). The
    secp256k1 group order is not the modulus.
 
-NIP-11 `self` is self-asserted when read on its own. §5 turns it into a proof
-that the endpoint controls the matching secret key.
+NIP-11 `self` is self-asserted when read on its own. NIP-42 authentication
+(§6) proves that the connected endpoint controls the matching secret key.
 
 ## 3. Placement
 
@@ -106,107 +101,48 @@ events. They do not decide where events are stored. A holder that is also
 listed in the author's current NIP-65 write relay list SHOULD be preferred as
 the first handoff destination (§8.2).
 
-## 4. Ring view commitment (`dsht_view`)
+## 4. Reconciliation with NIP-77 Negentropy
 
-The ring view commitment is the lowercase hex SHA-256 of:
+Storage peers reconcile with NIP-77 Negentropy. There is no ring view
+commitment and no view gating: a peer is not required to share this relay's
+member set, replica count, or any custom view value before events are
+exchanged.
 
-```text
-dsht_view = hex(SHA256(0x04 || R || key_0 || key_1 || ... || key_(N-1)))
-```
+1. A storage relay that replicates MUST support NIP-77 (`NEG-OPEN`,
+   `NEG-MSG`, `NEG-CLOSE`, `NEG-ERR`) as defined by NIP-77.
+2. Reconciliation is per peer and per author range. For a peer, the relay
+   reconciles the eligible public events (§8.1) of the authors whose ranges
+   the two relays share: authors for which the local relay is a holder and
+   the peer is expected to hold or forward copies, and the reverse.
+3. The `NEG-OPEN` filter SHOULD restrict kinds to the public-v1 kinds of
+   §8.1. When the shared author set is known and small enough for a filter, the
+   filter SHOULD also list those authors in `authors`, so the reconciliation
+   covers only the shared ranges. When authors are not listed, each side MUST
+   still apply placement (§3) and eligibility to what it accepts and sends.
+4. After reconciliation, missing events are transferred as ordinary Nostr
+   `REQ`/`EVENT` messages, and events the peer lacks MAY be uploaded with
+   `EVENT`, as NIP-77 describes.
+5. Because reconciliation compares event ID sets, it does not depend on
+   cursors, store incarnations, or matching views. A peer whose storage was
+   replaced, or whose membership differs, simply shows the IDs it lacks, and
+   those are transferred. Partially overlapping peer sets therefore converge
+   on the events each side should hold without a shared view.
+6. Relays SHOULD reconcile periodically and after reconnecting, in addition to
+   live forwarding (§8.2).
+7. A peer that does not support NIP-77 MAY be synchronized by ordinary `REQ`
+   with `since` cursors. This is a fallback, not a replacement for NIP-77.
 
-- `0x04` is one byte, the placement version. Version 4 means `R` counts
-  backups in addition to the owner.
-- `R` is one byte, `0..255`.
-- `key_i` are the `N` member node keys, each 32 raw bytes, sorted ascending,
-  including the relay's own key.
+### 4.1 Superseded local-cluster proof mechanism (non-normative)
 
-The input is `2 + 32N` bytes. Because the keys are sorted, the value does not
-depend on configuration order, URLs, or latency. Two relays compute the same
-`dsht_view` exactly when they have the same member set and the same `R`.
-
-A relay MUST recompute `dsht_view` whenever its admitted membership or `R`
-changes. A verified test vector is in §11.2.
-
-## 5. Signed storage proof
-
-### 5.1 Proof event
-
-A storage member MUST be able to produce a kind `36666` proof event signed
-with its node key:
-
-```json
-{
-  "kind": 36666,
-  "pubkey": "<node key, 64 lowercase hex>",
-  "created_at": <at>,
-  "tags": [
-    ["d", "zion/storage-v2/<dsht_view>"],
-    ["store", "<store ID, 32 lowercase hex>"],
-    ["expiration", "<at + 300>"]
-  ],
-  "content": "<canonical relay URL of this relay>"
-}
-```
-
-The event ID and signature follow NIP-01. The proof is never published as a
-stored event and never appears in a feed or query result.
-
-### 5.2 NIP-11 carriage
-
-The relay serves the proof in its NIP-11 document with these fields:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `self` | string | The node key (NIP-11) |
-| `dsht_view` | 64 lowercase hex | The relay's current view commitment (§4) |
-| `dsht_store` | 32 lowercase hex | The relay's store ID |
-| `dsht_time` | integer | `created_at` of the proof (`at`) |
-| `dsht_id` | 64 lowercase hex | Proof event ID |
-| `dsht_sig` | 128 lowercase hex | Proof signature |
-
-The canonical relay URL in the proof content is the relay's own URL after
-normalization: surrounding whitespace removed, scheme and host lowercased, the
-default port removed (`:443` for `wss`, `:80` for `ws`), and a single trailing
-`/` after the host removed. A query string is kept and gets a `/` before it
-when the path is empty.
-
-### 5.3 Verification
-
-A verifier that expects node key `K` at canonical URL `U` MUST reject the
-document unless all of the following hold:
-
-1. Each of `self`, `dsht_view`, `dsht_store`, `dsht_time`, `dsht_id`, and
-   `dsht_sig` occurs exactly once.
-2. `dsht_view` and `dsht_id` are 64 lowercase hex characters, `dsht_store` is
-   32 lowercase hex characters, and `dsht_sig` is 128 lowercase hex characters.
-3. `dsht_time` is an integer `at` with `now - 300 < at <= now + 60`, where
-   `now` is the verifier's Unix time in seconds.
-4. The proof event rebuilt from `K` as `pubkey`, `at`, the tags of §5.1 using
-   the document's `dsht_view` and `dsht_store`, and `U` as content has ID
-   `dsht_id` and a valid signature `dsht_sig`.
-
-The verifier rebuilds the signed fields from its own pinned key and URL. It
-MUST NOT take the URL or key from the document. A document `self` that differs
-from `K` fails because the signature is checked against `K`.
-
-The proof shows that the endpoint controls `K`, binds `K` to `U`, and states
-the relay's view and store ID. It does not show that the relay's view matches
-the verifier's, and it does not prove control of a separate operator key.
-
-### 5.4 Sync scope
-
-Each direction of replication keeps a durable cursor. The cursor is scoped to:
-
-```text
-scope = SHA256(local_view || remote_view || peer_pubkey || local_store || remote_store)
-```
-
-All five inputs are ASCII hex text: two 64-character views, the 64-character
-peer node key, and two 32-character store IDs, 256 bytes in total. If the
-computed scope differs from the stored one, the sender MUST restart that
-peer's cursor from the beginning. A changed membership, replica count, or a
-fresh store behind an unchanged URL and key therefore triggers a full replay
-instead of silently skipping events.
+The current zion-relay `main` uses a local-cluster mechanism that this
+section supersedes: a `dsht_view` commitment
+(`hex(SHA256(0x04 || R || sorted member keys))`) and a short-lived signed
+kind `36666` storage proof carried in NIP-11 fields (`dsht_view`,
+`dsht_store`, `dsht_time`, `dsht_id`, `dsht_sig`), with replication cursors
+scoped to both relays' views and store IDs. Older and standard relays do not
+speak that mechanism and do not sign such proofs, while relays that support
+NIP-77 can reconcile without it. Implementations MAY keep it for local
+clusters, but it is not part of this specification's normative contract.
 
 ## 6. Transport and authentication
 
@@ -218,16 +154,15 @@ instead of silently skipping events.
 3. A sending peer MUST authenticate to the receiver with NIP-42 using its own
    node key. The reference relay answers the receiver's NIP-42 challenge with
    its relay key and does not push storage events to a peer before that AUTH
-   succeeds and the peer's proof is verified. The receiver sees replicated
+   succeeds. The receiver sees replicated
    events as ordinary client publications and applies its normal write policy;
    it does not require the publishing connection to be authenticated as a
    member. Operators who want that must enable a write policy that requires
    authentication.
-4. Before sending events, the sender MUST fetch the peer's NIP-11 document and
-   verify the storage proof (§5.3). It MUST re-verify periodically: the
-   reference relay re-reads the proof at least every 240 seconds once
-   authenticated, and closes the connection if the proof is older than
-   10 seconds while unauthenticated or fails verification.
+4. Before reconciling, the sender SHOULD fetch the peer's NIP-11 document to
+   confirm its `self` equals the expected node key and whether it advertises
+   NIP-77 in `supported_nips`. A `self` that differs from the expected node
+   key MUST exclude the peer from storage transfers.
 5. Events are transferred as ordinary `["EVENT", <event>]` messages and
    acknowledged with `OK`. There is no separate replication message type.
 
@@ -239,17 +174,17 @@ A relay's storage membership consists of its own node key plus:
 
 - **Pinned peers.** Operator-configured pairs of node key and URL.
 - **Discovered peers.** Relays found through verified WSS discovery whose
-  NIP-11 document carries a valid storage proof (§5). A discovered relay that
-  only answers NIP-11 without a valid proof is a read source, not a storage
-  member.
+  NIP-11 document carries a valid `self` and that authenticate with NIP-42 as
+  that key (§6). A discovered relay that cannot authenticate as its `self` is
+  a read source, not a storage member.
 
-A deployment MAY also fill vacant local holder slots with admitted relays that
-have no storage proof (local-only neighbors). These relays are members for
-placement and count in `dsht_view`, but they receive no storage pushes and
-give no guarantee of a copy on another machine. Because they enter one
-relay's view without necessarily entering its peers' views, rings that use
-this fallback can disagree on `dsht_view`. A deployment that requires
-authenticated remote replication SHOULD disable it.
+A deployment MAY also fill vacant local holder slots with admitted relays
+that are reachable only locally (local-only neighbors). These relays are
+members for placement, but they receive no storage pushes and give no
+guarantee of a copy on another machine. Because they enter one relay's member
+set without necessarily entering its peers' sets, member sets can differ
+between relays. NIP-77 reconciliation (§4) handles such partially overlapping
+sets without a shared view.
 
 Pinned keys and URLs take precedence over discovered ones. A relay MUST reject
 a peer entry whose URL or key equals its own.
@@ -308,7 +243,7 @@ if all of the following hold:
      eligible.
 
 All other kinds are not eligible. In particular, direct messages and gift wraps
-(kinds `4`, `1059`, `21059`; ZIT-15), ephemeral events, and kind `36666` proofs
+(kinds `4`, `1059`, `21059`; ZIT-15), ephemeral events, and kind `36666` events
 are never replicated.
 
 Eligibility is checked when an event is sent and again when it is read for
@@ -325,9 +260,10 @@ relay key is not imported.
 2. A relay forwards eligible events to admitted holders of the author's range.
    A live holder named in the author's current NIP-65 write list gets priority.
    Otherwise the owner comes first, then backups in clockwise order.
-3. Every holder keeps its own delivery cursor per destination, scoped as in
-   §5.4. An offline holder catches up after reconnecting. A new store ID at an
-   existing endpoint is replayed from the beginning.
+3. Every holder reconciles with each destination using NIP-77 (§4). An
+   offline holder catches up after reconnecting, and a replaced store at an
+   existing endpoint is repaired by the same reconciliation, which transfers
+   whatever IDs the peer lacks.
 4. The receiving relay applies its normal admission rules (signature, expiry,
    bans, web of trust, plugins) to replicated events. Replication does not
    bypass local policy.
@@ -340,11 +276,12 @@ That acknowledgement is not a promise that `R + 1` copies exist.
 
 ## 9. Membership change and rebalancing
 
-1. When the admitted member set or `R` changes, the relay computes the new
-   `dsht_view`, moves stored rows to the ranges of the new view, and keeps rows
-   for ranges it no longer holds available for forwarding to their new holders.
-2. Delivery cursors are rescoped (§5.4), so peers replay what the new view
-   requires.
+1. When the admitted member set or `R` changes, the relay recomputes
+   placement, moves stored rows to the ranges of the new member set, and keeps
+   rows for ranges it no longer holds available for forwarding to their new
+   holders.
+2. Peers reconcile with NIP-77 (§4) after the change, so each peer receives
+   what the new placement requires without rescoped cursors.
 3. Latency changes MUST NOT cause rebalancing.
 4. Enabling or disabling storage sharding MAY require a restart. Membership and
    replica changes SHOULD be applied without one.
@@ -362,7 +299,7 @@ These are local choices.
 | Key identifier | SHA-1 of the key | Raw author public key | Same reasoning; author and relay keys share one space without rehashing |
 | Identifier length | 160 bits, mod `2^160` | 256 bits, mod `2^256` | Matches Nostr keys and SHA-256 IDs |
 | Virtual nodes | Common extension for load balance | None | One key, one position; keeps admission and bans per identity simple |
-| Membership | Dynamic joins and leaves via stabilization | Admitted set, committed in `dsht_view` | Operators need an explicit, auditable membership and deterministic rebalancing |
+| Membership | Dynamic joins and leaves via stabilization | Admitted set, reconciled with NIP-77 | Operators need an explicit, auditable membership and deterministic rebalancing |
 | Routing | Finger tables, `O(log N)` hops | Direct connections to admitted peers | Storage rings are small (tens of relays) |
 
 Chord hashes node addresses partly to spread them. Honest Nostr keys are
@@ -373,8 +310,9 @@ grinding by an admitted operator.
 
 Compared with strfry and khatru: neither defines relay-to-relay placement or
 replication. strfry's stream plugin interface and generic mirroring move
-events between relays without placement, proofs, or view commitments. This
-profile adds those and restricts replication to public-v1 events.
+events between relays without placement. This profile adds placement and
+NIP-77 reconciliation and restricts replication to public-v1 events. strfry
+supports NIP-77, which this profile reuses for reconciliation.
 
 ## 11. Conformance
 
@@ -386,10 +324,10 @@ A conforming Chord-DSHT storage relay:
    virtual nodes, and no `pubkey` fallback (§2).
 2. MUST place events by author public key with the owner and `R` clockwise
    backups of §3.
-3. MUST compute `dsht_view` as in §4 and match the vectors in §11.2 and
-   ZIT-07 §16.
-4. MUST publish and verify storage proofs as in §5, and rescope cursors as in
-   §5.4.
+3. MUST match the placement, distance, and latency-tier vectors in
+   `docs/conformance/dsht-ring-vectors.json` and ZIT-07 §16.
+4. MUST support NIP-77 reconciliation of shared author ranges as in §4, with
+   no view gating.
 5. MUST use verified WSS (or loopback `ws://127.0.0.1`) and NIP-42 (§6).
 6. MUST apply the admission rules of §7 when web-of-trust enforcement is on.
 7. MUST replicate only public-v1 eligible events (§8.1) and keep non-resident
@@ -411,35 +349,11 @@ M4 00000000000000000000000000000000000000000000000000000000000000ff
 
 Sorted ring order: `M4, M0, M1, M3, M2`.
 
-View commitments:
-
-```text
-dsht_view(R = 3, M0..M4) = 610e95dfb92274e267ef8bb447e024e48b115e21f2260da2587f87f24b2c39d9
-dsht_view(R = 0, M0..M4) = 2e20aa1796096bf83ca287215dc4f4bfd79ce48f23e4a4bd31cc5a9e197f4d2c
-dsht_view(R = 3, M0..M3) = 83b28764238198b5f277279ff7a0d68001bc28778fbded5064461f0c713367cd
-```
-
-Proof event ID. Node key `M0`, canonical URL `wss://relay.example`,
-`dsht_view` = the `R = 3` five-member view above, store ID
-`00112233445566778899aabbccddeeff`, `created_at` = `1766000000`. The NIP-01
-serialization is:
-
-```json
-[0,"79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",1766000000,36666,[["d","zion/storage-v2/610e95dfb92274e267ef8bb447e024e48b115e21f2260da2587f87f24b2c39d9"],["store","00112233445566778899aabbccddeeff"],["expiration","1766000300"]],"wss://relay.example"]
-```
-
-```text
-proof id = ff212c27a79d42b27ffed25f8665423235dd5d3f3c3a27e1715b2d4540dd9f9a
-```
-
-Sync scope. Local view = the `R = 3` five-member view, remote view = the
-`R = 3` four-member view, peer key `M0`, local store
-`ffeeddccbbaa99887766554433221100`, remote store
-`00112233445566778899aabbccddeeff`:
-
-```text
-scope = 5674eb5088abc314c47a6a6ed8e85d78c02f2f622ad3e6abde77445f7e2e2c48
-```
+The shared machine-readable fixture is
+`docs/conformance/dsht-ring-vectors.json`. It carries these members, their
+sorted order, the clockwise distances, the `R = 3` and `R = 1` placements, and
+the latency-tier boundaries, for use by both the relay `ctest` and ZION
+`npm test`.
 
 Placement, distance, and latency-tier vectors for the same members are in
 ZIT-07 §16.
@@ -447,14 +361,15 @@ ZIT-07 §16.
 ## 12. Security considerations
 
 - **Identity spoofing.** NIP-11 `self` alone proves nothing. Storage transfers
-  require the signed proof, verified TLS to the pinned URL, and NIP-42.
-- **Proof replay.** The proof binds key, URL, view, and store, and is accepted
-  only in a window of about five minutes. A proof captured from one endpoint
-  fails at another URL.
-- **View disagreement.** The proof does not require equal views. Relays with
-  different admitted sets place authors differently, so copies can be missing
-  where membership differs. Operators SHOULD compare `dsht_view` values across
-  the ring.
+  require verified TLS to the pinned URL and NIP-42 authentication as the
+  expected node key.
+- **View disagreement.** Relays with different admitted sets place authors
+  differently, so copies can be missing where membership differs. NIP-77
+  reconciliation repairs missing IDs once membership agrees again, but it
+  cannot make disagreeing placements agree.
+- **Reconciliation cost.** A peer can force repeated reconciliation. Relays
+  SHOULD bound reconciliation frequency and the size of each Negentropy
+  session.
 - **Key grinding.** See §10. Admitted operators can choose positions.
 - **Eclipse and admission.** A relay that admits hostile members can be fed
   false or withheld data. Admission by web of trust (ZIT-14) narrows this but
@@ -479,7 +394,7 @@ Signed, expiring records in which a relay advertises that it holds copies for
 a key or range, placed at the key's successor and several successors, in a
 Coral-style "sloppy" directory where copies may overlap and be temporarily
 inconsistent. Kind `36666` has been named as a candidate carrier for node and
-provider records. Today kind `36666` is used only for the storage proof of §5.
+provider records. The superseded local-cluster proof of §4.1 used kind `36666`.
 
 ### A.2 Prefix federation
 
@@ -516,6 +431,7 @@ a complete merged result from a partial one.
 - NIP-62: Request to Vanish.
 - NIP-65: Relay list metadata.
 - NIP-70: Protected events.
+- NIP-77: Negentropy syncing.
 - NIP-98: HTTP Auth.
 - RFC 2119: Key words for use in RFCs to Indicate Requirement Levels.
 - Chord: A Scalable Peer-to-peer Lookup Service for Internet Applications

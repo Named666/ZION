@@ -59,7 +59,7 @@ site title, or description. Validate path components according to ZIT-02,
 encode them as URL path segments, and ensure resolution stays within the
 published base URL.
 
-For a site torrent identified by `["type", "site", "<site-name>"]`, the
+For a site torrent identified by `["type", "site"]`, the
 verified multi-file paths define site resources. If a request omits a filename
 or ends at a directory, resolve it to `index.html` within that directory. The
 resolved path MUST identify a file in the verified torrent metadata or the

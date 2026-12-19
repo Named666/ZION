@@ -262,7 +262,8 @@ The info hash is the value in the `x` tag of a kind `30600` announcement
 (ZIT-06); `x` always carries the SHA-256 infohash. The `d` tag is the
 author's addressable handle and defaults to the infohash. A magnet names the
 info hash, so a magnet client looks up by `#x`. A client that knows a handle
-MAY instead look up by `#d` (ZIT-06 §1.1).
+MAY instead look up that author's object by `#a` with
+`30600:<author-pubkey>:<handle>` (ZIT-06 §1.1).
 A client that receives a magnet with relay hints SHOULD:
 
 1. Track the identifier with those hints.
