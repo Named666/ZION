@@ -124,7 +124,7 @@ be reused for a different hash.
 These `nostr://` forms are content URLs, not Git clone URLs:
 
 ```text
-nostr://<domain>/<html-file-handle>
+nostr://<domain>/<web-file-handle>
 nostr://<domain>/<site-handle>
 nostr://<domain>/<site-handle>/<file-path>
 ```
@@ -145,23 +145,25 @@ keys from the response's `names` map and relay hints from its optional
 and its configured relays for matching valid kind `30600` events. An event's
 `relays` tag MAY supply additional relay hints.
 
-When the URL has exactly one path component and it ends in `.html`, the client
-MUST resolve it as a domain-root file. The publisher makes this form work by
-announcing the file with a ZIT-11 `type` tag whose handle matches the filename.
-For example:
+When the URL has exactly one path component and it ends in `.html`, `.js`, or
+`.css`, the client MUST resolve it as a domain-root web file. The file
+extension selects the ZIT-11 type (`html`, `js`, or `css`, respectively), and
+the type tag's handle MUST exactly match the URL component. For example, a
+publisher can make `nostr://exampledomain.com/index.html` work by announcing
+the file as:
 
 ```json
-["type", "file", "index.html"]
+["type", "html", "index.html"]
 ```
 
-The selected torrent MUST contain exactly one root file with that filename,
-and the file's bytes MUST be verified using its torrent metadata before
-delivery.
+The selected torrent MUST contain exactly one root file with that filename.
+The file's bytes MUST be verified using its torrent metadata before delivery.
+Clients SHOULD use the corresponding media type when serving the file, and
+MUST apply their normal security policies for active HTML and JavaScript.
 
-For this domain-root file form, the client MUST match a ZIT-11 `file` handle
-exactly to the URL component. For a one-component path that does not end in
-`.html`, the component is a ZIT-11 `site` handle and the client MUST serve its
-root `index.html`. When the URL has at least two path components, the first
+For a one-component path that does not end in `.html`, `.js`, or `.css`, the
+component is a ZIT-11 `site` handle and the client MUST serve its root
+`index.html`. When the URL has at least two path components, the first
 component is a ZIT-11 `site` handle and the remaining components are the file
 path within that site's verified torrent file tree. The client MUST match the
 site handle exactly.

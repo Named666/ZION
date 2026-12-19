@@ -254,7 +254,7 @@ Example event (the signature and ID are a valid test vector; see §11):
   "kind": 30600,
   "created_at": 1700000000,
   "tags": [
-    ["d", "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64"],
+    ["d", "<uniue-id/handle>"],
     ["x", "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64", "sha256"],
     ["name", "hello.txt"],
     ["size", "17"],

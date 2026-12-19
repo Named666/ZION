@@ -37,6 +37,9 @@ associations, even when they have the same category.
 | `audio` | Audio | Audio handle, commonly `name.<ext>` |
 | `image` | Image | Image handle, commonly `name.<ext>` |
 | `video` | Video | Video handle, commonly `name.<ext>` |
+| `html` | HTML document | HTML file handle, commonly `name.html` |
+| `js` | JavaScript source | JavaScript file handle, commonly `name.js` |
+| `css` | CSS stylesheet | Stylesheet handle, commonly `name.css` |
 | `app` | Application | App handle; Zappstore interoperability is TODO |
 | `site` | Static website | Site name |
 | `file` | Arbitrary file, such as `.txt` or `.doc` | File handle |
@@ -46,7 +49,8 @@ Publishers MUST use `package` for packages, folders, and repositories.
 
 `audio`, `image`, and `video` are distinct categories. Their handles MAY
 include a file extension, such as `song.mp3`, `cover.png`, or `clip.mp4`, to
-help identify the format. The `site` category describes one static website
+help identify the format. The `html`, `js`, and `css` categories identify
+standalone web resources of those types. The `site` category describes one static website
 represented by a torrent file
 tree. A site torrent MUST use ZIT-02 multi-file `files` metadata. Clients MUST
 derive site resource paths from the verified torrent file paths and MUST NOT
@@ -65,7 +69,7 @@ properties from the `app` type alone.
 ```text
 object-tag  := [ "type", object-type, utf8-handle ]
 object-type := "package" | "emoji" | "audio" | "image" | "video"
-             | "app" | "site" | "file" | "other"
+             | "html" | "js" | "css" | "app" | "site" | "file" | "other"
 utf8-handle := non-empty UTF-8 string
 ```
 
@@ -234,7 +238,7 @@ other means.
 
 Kind `30600` events are signed publisher statements, not proof that an object
 is currently available or that a publisher controls a package, emoji, audio,
-image, video, app, site, file, or other handle. A typed object tag alone does
+image, video, HTML, JavaScript, CSS, app, site, file, or other handle. A typed object tag alone does
 not identify or verify object bytes. Clients MUST use the existing URL and
 content verification rules when retrieving content and apply their normal
 content handling and safety policies.
