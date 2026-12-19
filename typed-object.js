@@ -1,4 +1,4 @@
-const categories = new Set(['package', 'emoji', 'audio', 'image', 'video', 'html', 'js', 'css', 'app', 'site', 'file', 'other']);
+const categories = new Set(['package', 'emoji', 'audio', 'image', 'video', 'html', 'js', 'css', 'app', 'site', 'file', 'folder', 'other']);
 
 export function typedObjectTag(category, handle) {
     if (!categories.has(category) || typeof handle !== 'string' || !handle.length) {
