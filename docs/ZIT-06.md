@@ -207,6 +207,16 @@ receive(event, relay):
           attach if already connected, else enqueue a dial
 ```
 
+Implementation note (commit `9c6ad7a`). The reference client subscribes with
+two filters, `{kinds: [30600], "#x": hashes}` and `{kinds: [5], "#d": hashes}`.
+It keys a kind `30600` event by its `x` tag with the `sha256` marker, requires
+a non-empty `d`, and ignores the event if `d` is 64 lowercase hex characters
+and differs from `x[1]`. It keys a kind `5` event by its `d` tag, which its
+own retractions set to the infohash. It accepts the retraction if the `a` tag
+is `30600:<peer>:<infohash>`, or if an `e` tag names the peer's latest
+recorded event and that event is a kind `30600`. Retractions are then recorded under the infohash. This differs
+from §3.1 and §5, which discover retractions by `#x`.
+
 The reference implementation also keeps the latest event per peer, so a
 retraction suppresses older adverts and a newer advert revives the peer. A node
 SHOULD apply a clock-skew policy and ignore events whose `created_at` is far in

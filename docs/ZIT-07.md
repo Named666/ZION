@@ -150,8 +150,19 @@ logic.
 ### 5.2 Discovery
 
 ```json
-{"kinds": [30600, 5], "#d": ["<identifier>", "..."]}
+[
+  {"kinds": [30600], "#x": ["<identifier>", "..."]},
+  {"kinds": [5], "#d": ["<identifier>", "..."]}
+]
 ```
+
+Announcements are found by the `x` infohash, because `d` is the author's
+addressable slot and MAY differ from the infohash (ZIT-06, ZIT-11 §2).
+Retractions are found by their `d` tag. ZIT-06 §3.1 specifies one filter on
+`#x` for both kinds and requires an `x` tag on retractions; the reference
+client's kind `5` events carry `d` but no `x` tag, so it subscribes to kind
+`5` by `#d` instead. A retraction whose `d` is not the infohash is therefore
+not delivered to this subscription.
 
 One per relay, batched over all tracked identifiers that should be discovered on
 that relay. The client updates the subscription when the tracked set changes.
@@ -215,8 +226,9 @@ A retraction SHOULD be published to:
 3. The relay on which the rejected `connect` arrived, when the retraction is a
    rejection response.
 
-Because discovery subscriptions filter on `#d`, every retraction MUST carry the
-identifier in a `d` tag (ZIT-06).
+Because the reference discovery subscription filters kind `5` on `#d`, every
+retraction it should see MUST carry the identifier in a `d` tag. ZIT-06 §5
+instead requires an `x` tag with the infohash for discovery by `#x`.
 
 ### 6.4 Kind 10002 relay lists
 
@@ -528,13 +540,13 @@ A conforming routing implementation:
 ### 14.3 Batched discovery subscription
 
 ```json
-["REQ", "<sub-id>", {
-  "kinds": [30600, 5],
-  "#d": [
+["REQ", "<sub-id>",
+  {"kinds": [30600], "#x": [
     "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64",
-    "<another-identifier>"
-  ]
-}]
+    "<another-identifier>"]},
+  {"kinds": [5], "#d": [
+    "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64",
+    "<another-identifier>"]}]
 ```
 
 ### 14.4 Publication

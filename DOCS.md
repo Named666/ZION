@@ -43,6 +43,7 @@ ZION's intended global discovery path is the Nostr Chord DSHT implemented by com
 | Content identity and transfer | `magnet.js`, `torrent.js`, `file.js`, `wire.js`, `routing.js`, `utils.js` | ZION-specific metadata and WIRE; SHA-256 piece digests and 32-byte content IDs are not BitTorrent v1 compatibility. |
 | WebRTC | `webrtc.js` | Peer connection and data-channel setup; network reachability depends on ICE configuration and topology. |
 | Chord ring helper | `routing.js` | Current helper is legacy/incomplete relative to the intended relay DSHT contract: secp256k1-order arithmetic and three groups, with no relay DSHT lookup or global fallback. See ZIT-07 §8 for the intended `2^256` ring and `<36 / <72 / <216 / global` widening. |
+| Typed objects (ZIT-11) | `typed-object.js`, `signaling.js`, `dht.js` | `typedObjectTag` / `readTypedObject` validate the `["type", category, handle]` tag; `seed(files, { object })` stores it and announcements carry it. Discovery does not match on `type`. See ZIT-11 §6. |
 | Browser serving and media | `browserServer.js`, `sw-zion.js`, `mediastream.js` | Optional service-worker HTTP range bridge and browser media helpers. |
 | Optional crypto | `encryption.js` | Standalone ECDH/AES-GCM helpers; not automatically used by signaling or WIRE. |
 
