@@ -149,6 +149,29 @@ logic.
 
 ### 5.2 Discovery
 
+Discovery follows the identity and lookup model in ZIT-06 §1.1. A client
+discovers by infohash, by handle, or by both:
+
+```json
+[
+  {"kinds": [30600, 5], "#x": ["<infohash>", "..."]},
+  {"kinds": [30600, 5], "#d": ["<handle>", "..."], "authors": ["<author>"]}
+]
+```
+
+- `#x` is content-addressed lookup by the exact SHA-256 infohash. `x` always
+  carries the infohash.
+- `#d` is handle-addressed lookup. `d` is the author's handle and defaults to
+  the infohash. A mutable handle keeps its `d` while its `x` changes on
+  republish, so a handle lookup finds the current snapshot.
+- The `authors` constraint is RECOMMENDED for handle lookup.
+
+Every torrent announcement and retraction carries both `x` and `d` (ZIT-06
+§1.1), so either filter delivers both kinds.
+
+Implementation note (commit `9c6ad7a`, non-normative). The reference client
+subscribes with
+
 ```json
 [
   {"kinds": [30600], "#x": ["<identifier>", "..."]},
@@ -156,13 +179,10 @@ logic.
 ]
 ```
 
-Announcements are found by the `x` infohash, because `d` is the author's
-addressable slot and MAY differ from the infohash (ZIT-06, ZIT-11 §2).
-Retractions are found by their `d` tag. ZIT-06 §3.1 specifies one filter on
-`#x` for both kinds and requires an `x` tag on retractions; the reference
-client's kind `5` events carry `d` but no `x` tag, so it subscribes to kind
-`5` by `#d` instead. A retraction whose `d` is not the infohash is therefore
-not delivered to this subscription.
+This is an implementation gap. It never looks up announcements by `#d`, and
+its kind `5` retractions carry `d` (set to the infohash) but no `x` tag, so a
+subscriber filtering kind `5` by `#x` does not receive them. The gap is to be
+aligned in code later.
 
 One per relay, batched over all tracked identifiers that should be discovered on
 that relay. The client updates the subscription when the tracked set changes.
@@ -226,9 +246,11 @@ A retraction SHOULD be published to:
 3. The relay on which the rejected `connect` arrived, when the retraction is a
    rejection response.
 
-Because the reference discovery subscription filters kind `5` on `#d`, every
-retraction it should see MUST carry the identifier in a `d` tag. ZIT-06 §5
-instead requires an `x` tag with the infohash for discovery by `#x`.
+Every torrent retraction MUST carry the infohash in an `x` tag, and the
+announcement's handle in a `d` tag and in its `a` coordinate, so that it
+reaches subscribers looking up by `#x` and subscribers looking up by `#d`
+(ZIT-06 §1.1, §5). At commit `9c6ad7a` the reference retraction carries `d`
+but no `x`; this is a non-normative implementation gap.
 
 ### 6.4 Kind 10002 relay lists
 
@@ -466,8 +488,8 @@ A relay that wants to serve ZION clients should:
 3. Treat `30600` as addressable; do not keep multiple current events for the
    same `(pubkey, kind, d)`.
 4. Treat `21600` as ephemeral; do not replay stale signals.
-5. Deliver `5` events to `#d` and `#a` subscribers.
-6. Support `#d`, `#p`, and `#e` filters.
+5. Deliver `5` events to `#x`, `#d`, and `#a` subscribers.
+6. Support `#x`, `#d`, `#p`, and `#e` filters.
 7. Send `EOSE`, `OK`, `CLOSED`, and `AUTH` with meaningful reasons.
 8. Allow event sizes large enough for SDP offers and answers (at least 64 KiB
    RECOMMENDED).
@@ -507,7 +529,8 @@ A conforming routing implementation:
 4. MUST publish announcements to the author's write relays and topic hints.
 5. MUST publish signals to at least the source relay and fall back to other
    known relays.
-6. MUST publish retractions with a `d` tag so `#d` subscribers see them.
+6. MUST publish retractions with an `x` tag (infohash), a `d` tag (handle),
+   and an `a` coordinate so `#x` and `#d` subscribers see them.
 7. SHOULD implement NIP-65 read/write routing and NIP-11 identity discovery.
 8. SHOULD implement exponential backoff for failed publications.
 9. MUST use the Chord DSHT integration and identity/tier rules in §8 when
@@ -541,12 +564,9 @@ A conforming routing implementation:
 
 ```json
 ["REQ", "<sub-id>",
-  {"kinds": [30600], "#x": [
+  {"kinds": [30600, 5], "#x": [
     "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64",
-    "<another-identifier>"]},
-  {"kinds": [5], "#d": [
-    "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64",
-    "<another-identifier>"]}]
+    "<another-infohash>"]}]
 ```
 
 ### 14.4 Publication

@@ -259,7 +259,10 @@ receiver still has to obtain metadata and verify its hash.
 ## 7. Relation to discovery events
 
 The info hash is the value in the `x` tag of a kind `30600` announcement
-(ZIT-06). The `d` tag identifies the author's addressable announcement slot.
+(ZIT-06); `x` always carries the SHA-256 infohash. The `d` tag is the
+author's addressable handle and defaults to the infohash. A magnet names the
+info hash, so a magnet client looks up by `#x`. A client that knows a handle
+MAY instead look up by `#d` (ZIT-06 §1.1).
 A client that receives a magnet with relay hints SHOULD:
 
 1. Track the identifier with those hints.

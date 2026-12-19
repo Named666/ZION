@@ -27,8 +27,9 @@ ZIT-01 and ZIT-06, and MUST include exactly one typed-object tag of this form:
 
 The repository handle is the public name used to resolve the repository. The
 announcement's `x` tag identifies the exact torrent snapshot. A publisher MAY
-publish a later snapshot under the same package handle; each distinct torrent
-MUST have its own `d` value as required by ZIT-01. When an author has more than
+publish a later snapshot under the same package handle: the announcement `d`
+is the handle and keeps its value while `x` changes to the new snapshot's
+infohash (ZIT-06 §1.1). When an author has more than
 one valid snapshot for the same handle, clients MUST select the event with the
 greatest `created_at`; if timestamps tie, they MUST select the event with the
 lexicographically lowest event ID. Clients MUST verify the selected event and
