@@ -438,8 +438,11 @@ export class File extends EventEmitter {
     }
 
     async *[Symbol.asyncIterator](opts = {}) {
+        opts.signal?.throwIfAborted();
         // Use the new FileIterator for proper critical selection and verified event handling
         const iterator = new FileIterator(this, opts);
+        const abort = () => iterator.destroy();
+        opts.signal?.addEventListener('abort', abort, { once: true });
         try {
             while (true) {
                 const result = await iterator.next();
@@ -447,6 +450,7 @@ export class File extends EventEmitter {
                 yield result.value;
             }
         } finally {
+            opts.signal?.removeEventListener('abort', abort);
             iterator.destroy();
         }
     }

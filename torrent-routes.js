@@ -28,8 +28,9 @@ export class TorrentRoutes {
 
     subscribe(url, filter, onevent) {
         const handlers = { onevent: event => onevent(event, url) };
-        if (this.dht.relay?.url === url) return this.dht.relay.subscribe([filter], handlers);
-        return this.pool().subscribeMany([url], [filter], handlers);
+        const filters = Array.isArray(filter) ? filter : [filter];
+        if (this.dht.relay?.url === url) return this.dht.relay.subscribe(filters, handlers);
+        return this.pool().subscribeMany([url], filters, handlers);
     }
 
     async send(url, event) {
@@ -123,7 +124,7 @@ export class TorrentRoutes {
             if (this.discovery.has(url)) continue;
             const sub = { key: hashes.join(',') };
             this.discovery.set(url, sub);
-            sub.handle = this.subscribe(url, { kinds: [30600, 5], '#d': hashes }, event => {
+            sub.handle = this.subscribe(url, [{ kinds: [30600], '#x': hashes }, { kinds: [5], '#d': hashes }], event => {
                 if (this.discovery.get(url) === sub) this.receive(event, url, hashes);
             });
         }
@@ -131,7 +132,8 @@ export class TorrentRoutes {
 
     receive(event, url, hashes) {
         if (!verifyEvent(event) || event.pubkey === this.dht._getPubkeyHex()) return;
-        const hash = tag(event, 'd');
+        const identifier = tag(event, 'd');
+        const hash = event.kind === 30600 ? event.tags.find(t => t[0] === 'x' && t[2] === 'sha256')?.[1] : identifier;
         const topic = this.topics.get(hash);
         if (!topic || !hashes.includes(hash)) return;
         const peer = event.pubkey;
@@ -144,11 +146,11 @@ export class TorrentRoutes {
             topic.sources.delete(peer);
             topic.waiting.delete(peer);
             topic.active.delete(peer);
-            this.dht._handleDeletionRequest(event);
+            this.dht._handleDeletionRequest(event, hash);
             this.pump(topic);
             return;
         }
-        if (event.kind !== 30600 || !event.tags.some(t => t[0] === 'x' && t[1] === hash && t[2] === 'sha256')) return;
+        if (event.kind !== 30600 || !identifier || (keyPattern.test(identifier) && identifier !== hash)) return;
         if (prev?.kind === 5 && prev.created_at >= event.created_at) return;
         if (prev?.kind === 30600 && compareEvents(event, prev) > 0) return;
         if (!topic.sources.has(peer)) topic.sources.set(peer, new Set());

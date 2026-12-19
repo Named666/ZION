@@ -3,6 +3,7 @@ import { WebRTCManager } from "zion/webrtc.js";
 import { fetchRelayInformation, relayIdentity } from 'zion/nip11';
 import { readRelayList } from 'zion/nip65';
 import { createDeletionRequest } from 'zion/nip09';
+import { typedObjectTag } from './typed-object.js';
 import { createNipAcEventTemplate } from 'zion/nips/ac.js';
 import { RoutingTable } from 'zion/routing.js';
 import { Wire } from 'zion/wire.js';
@@ -461,7 +462,7 @@ export class DHT extends EventEmitter {
         const topic = this.routes.topics.get(id);
         if (topic) this.routes.watch(topic, myPubkey);
         const torrent = this.torrents.get(id);
-        const metadata = { name: torrent?.name, size: torrent?.length, plen: torrent?.pieceLength, ...opts };
+        const metadata = { name: torrent?.name, size: torrent?.length, plen: torrent?.pieceLength, object: torrent?.typedObject, ...opts };
         const eventTemplate = createAnnouncement(myPubkey, id, Math.floor(Date.now() / 1000), metadata);
         if (torrent?.blossomURI) eventTemplate.tags.push(['blossom', torrent.name, torrent.blossomURI]);
         const signed = await this._signAndPublish(eventTemplate);
@@ -614,6 +615,7 @@ export class DHT extends EventEmitter {
      */
     async seed(inputFiles, opts = {}) {
         await this._ensureIdentity();
+        if (opts.object) typedObjectTag(opts.object.category, opts.object.handle);
         const files = Array.isArray(inputFiles)
             ? inputFiles
             : (typeof FileList !== 'undefined' && inputFiles instanceof FileList) || (inputFiles && typeof inputFiles[Symbol.iterator] === 'function')
@@ -636,10 +638,15 @@ export class DHT extends EventEmitter {
         const existingSeed = this.torrents.get(info_hash);
         if (existingSeed && !existingSeed.destroyed) {
             devlog('[DHT] seed: torrent already tracked, re-attaching:', info_hash.slice(0, 12));
-            if (opts.blossomURI) {
+            if (opts.object && existingSeed.typedObject &&
+                (opts.object.category !== existingSeed.typedObject.category || opts.object.handle !== existingSeed.typedObject.handle)) {
+                throw new Error('This torrent already has a different typed object');
+            }
+            if (opts.blossomURI || opts.object) {
                 if (!existingSeed.metadataReady) existingSeed.setMetadataFromBuffer(rawTorrentBytes);
                 if (!existingSeed.isComplete()) await existingSeed.importFiles(files);
-                existingSeed.blossomURI = opts.blossomURI;
+                if (opts.blossomURI) existingSeed.blossomURI = opts.blossomURI;
+                if (opts.object) existingSeed.typedObject = { ...opts.object };
                 await this.announce(info_hash);
             }
             this._attachExistingPeers(existingSeed);
@@ -661,6 +668,7 @@ export class DHT extends EventEmitter {
         this.torrents.set(info_hash, torrent);
 
         if (opts.blossomURI) torrent.blossomURI = opts.blossomURI;
+        if (opts.object) torrent.typedObject = { ...opts.object };
         // Announce on Nostr DSHT (kind 30600)
         await this.announce(info_hash);
         torrent.magnet = this.magnetLink(info_hash);
@@ -822,7 +830,7 @@ export class DHT extends EventEmitter {
     }
 
     /**
-     * Subscribe to discover peers who announce a specific identifier (kind 30600, #d tag)
+     * Subscribe to discover peers who announce a specific identifier (kind 30600, #x tag)
      * @param {string} identifier - Content hash / topic to listen for
      * @param {object} [opts] - Options: { autoConnect: true }
      */
@@ -1451,14 +1459,13 @@ export class DHT extends EventEmitter {
      * record that they no longer hold it so we stop re-dialing them for it.
      * @param {object} event - The kind-5 deletion event
      */
-    _handleDeletionRequest(event) {
+    _handleDeletionRequest(event, identifier = event.tags?.find(t => t[0] === 'd')?.[1]) {
         const senderPubkey = event.pubkey;
         if (!senderPubkey || senderPubkey === this._getPubkeyHex()) return;
 
         // The retracted identifier is carried as a `d` tag (added by our
         // createDeletionRequest). Fall back to parsing the `a` tag coordinate
         // `<kind>:<pubkey>:<d-identifier>` if no `d` tag is present.
-        let identifier = event.tags?.find(t => t[0] === 'd')?.[1];
         if (!identifier) {
             const aTag = event.tags?.find(t => t[0] === 'a');
             if (aTag) {

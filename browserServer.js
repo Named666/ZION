@@ -13,7 +13,6 @@ export function registerSW(swUrl) {
 
 export function createBrowserServer(opts = {}) {
   const pathname = opts.pathname || '/info_hash'
-  const pending = new Set()
 
   // Listen for ServiceWorker messages
   navigator.serviceWorker.addEventListener('message', async (ev) => {
@@ -21,10 +20,12 @@ export function createBrowserServer(opts = {}) {
     console.debug && console.debug('[browserServer] sw message', data, 'ports=', ev.ports && ev.ports.length)
     if (!data || data.type !== 'info_hash' || !ev.ports || !ev.ports.length) return
     const port = ev.ports[0]
-    handleRequest(data, port).catch(err => {
+    const controller = new AbortController()
+    port.onmessage = ({ data }) => { if (data?.cancel) controller.abort() }
+    handleRequest(data, port, controller.signal).catch(err => {
       console.error('[browserServer] handleRequest error:', err)
       try { port.postMessage(null) } catch (e) {}
-    })
+    }).finally(() => port.close?.())
   })
 
   // Map of active torrents by info_hash or file path
@@ -41,7 +42,7 @@ export function createBrowserServer(opts = {}) {
     torrents.delete(torrent.info_hash)
   }
 
-  async function handleRequest(req, port) {
+  async function handleRequest(req, port, signal) {
     // req.url will contain /info_hash/<info_hash>/<path>
     try {
       console.debug && console.debug('[browserServer] handleRequest', req.url)
@@ -100,6 +101,11 @@ export function createBrowserServer(opts = {}) {
         port.postMessage(null)
         return
       }
+      if (opts.allowFile && !opts.allowFile(file)) {
+        port.postMessage({ status: 404, headers: { 'Content-Type': 'text/plain' }, body: 'NOTFOUND' })
+        port.postMessage(null)
+        return
+      }
 
       // Build headers similar to WebTorrent's serveFile
       function getMime(name) {
@@ -128,6 +134,7 @@ export function createBrowserServer(opts = {}) {
       // Common response headers
       const headers = {
         'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff',
         'Accept-Ranges': 'bytes',
         'Expires': '0',
         'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0'
@@ -245,7 +252,7 @@ export function createBrowserServer(opts = {}) {
       // which properly handles piece selection, waiting for pieces, and byte-accurate ranges
       try {
         // Build iterator options for range requests
-        const iterOpts = {}
+        const iterOpts = entry.opts.signal ? { signal: AbortSignal.any([signal, entry.opts.signal]) } : {}
         if (range && typeof range.start === 'number') {
           iterOpts.start = range.start
           if (typeof range.end === 'number') {

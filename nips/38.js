@@ -6,6 +6,6 @@ export function statusTemplate(statusType, expiration, content = '', extraTags =
 }
 export function readStatus(event) {
     if (event?.kind !== 30315) return null;
-    return { status: event.tags?.find(tag => tag[0] === 'l')?.[1] ?? '', content: event.content,
+    return { status: event.tags?.find(tag => tag[0] === 'd')?.[1] ?? '', content: event.content,
         expiration: event.tags?.find(tag => tag[0] === 'expiration')?.[1] };
 }

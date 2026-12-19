@@ -3,6 +3,7 @@
 
 import { toBase64Url, fromBase64Url } from 'zion/utils.js';
 import { createNipAcEventTemplate } from 'zion/nips/ac.js';
+import { typedObjectTag } from './typed-object.js';
 export { createDeletionRequest } from 'zion/nip09';
 
 /**
@@ -23,6 +24,7 @@ export function createAnnouncement(announcingPubkey, identifier, createdAt = Mat
     for (const key of ['m', 'name', 'size', 'plen']) {
         if (metadata[key] !== undefined) tags.push([key, String(metadata[key])]);
     }
+    if (metadata.object) tags.push(typedObjectTag(metadata.object.category, metadata.object.handle));
     return {
         kind: 30600,
         pubkey: announcingPubkey,

@@ -37,15 +37,13 @@ self.addEventListener('message', event => {
   }
 })
 
-function isInfoHashPath(pathname) {
-  return pathname.startsWith('/info_hash/') || pathname === '/info_hash'
-}
+const streamPath = new URL('info_hash', self.registration.scope).pathname
 
 self.addEventListener('fetch', event => {
   try {
     const url = new URL(event.request.url)
     
-    if (!isInfoHashPath(url.pathname)) return
+    if (url.origin !== self.location.origin || !url.pathname.startsWith(streamPath + '/')) return
 
     // Simple endpoints used for probes
     if (url.pathname.endsWith('/keepalive/') || url.pathname.endsWith('/keepalive')) {
@@ -71,7 +69,8 @@ self.addEventListener('fetch', event => {
     // This follows WebTorrent's pattern in lib/worker-server.js
     event.respondWith(
       (async () => {
-        const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+        const requestingClient = event.clientId && await self.clients.get(event.clientId)
+        const clientList = requestingClient ? [requestingClient] : await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
         if (!clientList.length) {
           return new Response('No active ZION client', { status: 503 })
         }
@@ -130,6 +129,7 @@ self.addEventListener('fetch', event => {
               const chunk = m.data
               if (!chunk) {
                 try { controller.close() } catch (e) {}
+                winningPort.close()
                 return
               }
               // Support ArrayBuffer/Uint8Array/Blob
@@ -161,7 +161,7 @@ self.addEventListener('fetch', event => {
           },
           cancel() {
             // Client aborted the request
-            try { winningPort.close() } catch (e) {}
+            try { winningPort.postMessage({ cancel: true }); winningPort.close() } catch (e) {}
           }
         })
 
