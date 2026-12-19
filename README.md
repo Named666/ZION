@@ -28,7 +28,7 @@ Reading does not require a signer. Supply `{ signer }` as the second argument fo
 - [Protocol overview](docs/protocol.html)
 - [ZIT coverage and source map](DOCS.md)
 
-The ZION Interoperability Texts are in [`docs/`](docs/). ZIT-01 through ZIT-07 are drafts; ZIT-08 is experimental and optional. They define a custom content-transfer profile. They should not be read as proof that every specified behavior is implemented or interoperable—check the implementation notes and source.
+The ZION Interoperability Texts are in [`docs/`](docs/). ZIT-01 through ZIT-07 and ZIT-13 through ZIT-15 are drafts; ZIT-08 is experimental and optional. They define a custom content-transfer profile. They should not be read as proof that every specified behavior is implemented or interoperable—check the implementation notes and source.
 
 ## Content transfer profile
 
@@ -50,8 +50,9 @@ This is the intended contract, not the current code behavior. `NostrDSHT` is
 presently a thin wrapper over `DHT`; `routing.js` still uses the secp256k1
 curve order and three local groups, with no relay DSHT lookup or global
 fallback. The companion [relay DSHT design](../../backend/nostrogotho/docs/CHORD-DSHT.html)
-also describes a federation-scoped node token, so that token and NIP-11
-`self` must be reconciled before the implementations claim interoperability.
+described a federation-scoped node token. The relay implementation
+(zion-relay `main`) now uses the raw 32-byte NIP-11 `self` key, and the
+relay-side storage contract is [ZIT-13](docs/ZIT-13.md).
 
 ## Source ownership
 
