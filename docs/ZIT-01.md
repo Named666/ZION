@@ -171,7 +171,7 @@ ZION reserves three Nostr kinds:
 | `5` | Regular | NIP-09 retraction/deletion | Relays SHOULD store and forward |
 
 A relay that serves ZION clients MUST accept these kinds and MUST index at least
-the `d`, `p`, and `e` tags. A relay SHOULD index the `a` tag for NIP-09
+the `d`, `x`, `p`, and `e` tags. A relay SHOULD index the `a` tag for NIP-09
 retractions.
 
 ### 4.1 Kind 30600 — announcement
@@ -185,12 +185,19 @@ Required tags:
 
 | Tag | Count | Value |
 | --- | --- | --- |
-| `d` | exactly 1 | The content identifier (64 lowercase hex) |
-| `x` | exactly 1 | `["x", <identifier>, "sha256", <host-hint>?]` |
+| `d` | exactly 1 | Stable author-scoped announcement identifier; may be the infohash |
+| `x` | exactly 1 | `["x", <64-lowercase-hex-infohash>, "sha256", <host-hint>?]` |
 
-The third element of `x` MUST be the literal string `sha256`. A fourth element
-MAY carry an untrusted host or source hint for display; it MUST NOT affect
-identity or validation.
+`d` MUST be non-empty and MUST uniquely identify one of this author's
+announcement slots. The author MUST reuse the same `d` when replacing that
+announcement, MUST NOT announce the same `x[1]` under multiple `d` values, and
+MUST NOT reuse a `d` value for a different `x[1]`. If `d` is a 64-character
+lowercase hexadecimal value, it MUST equal `x[1]`.
+Otherwise, `d` is independent of the torrent identifier. The `x[1]` value is
+the torrent's SHA-256 infohash and MUST be exactly 64 lowercase hexadecimal
+characters. The third element of `x` MUST be the literal string `sha256`. A
+fourth element MAY carry an untrusted host or source hint for display; it MUST
+NOT affect identity or validation.
 
 Optional tags, each at most once:
 
@@ -200,6 +207,14 @@ Optional tags, each at most once:
 | `name` | Display name | UTF-8 string |
 | `size` | Total content length in bytes | Decimal string |
 | `plen` | Piece length in bytes | Decimal string |
+| `relays` | Relay discovery hints; one tag with one or more URLs | Nostr WebSocket relay URLs |
+
+The `relays` tag MAY appear at most once. If present, it MUST contain at least
+one relay URL after the tag name. Each URL MUST be a valid `ws:` or `wss:` Nostr
+relay URL. These are untrusted discovery hints and do not prove that the relay
+stores the event or currently has peers. Clients SHOULD query the listed relays
+in addition to their configured relays and MUST validate received events as
+usual.
 
 `content` is a free-form UTF-8 description and MAY be empty. It has no protocol
 semantics.
@@ -211,14 +226,22 @@ valid_announcement(event, expected_identifier):
   event.kind == 30600
   verify_event(event) == true
   d_tags(event).length == 1
-  identifier = d_tags(event)[0][1]
-  identifier matches /^[0-9a-f]{64}$/
-  expected_identifier is absent or equals identifier
+  announcement_key = d_tags(event)[0][1]
+  announcement_key is a non-empty string
   x_tags(event).length == 1
-  x_tags(event)[0][1] == identifier
+  torrent_infohash = x_tags(event)[0][1]
+  torrent_infohash matches /^[0-9a-f]{64}$/
+  expected_identifier is absent or equals torrent_infohash
   x_tags(event)[0][2] == "sha256"
-  each of m, name, size, plen appears at most once
+  if announcement_key matches /^[0-9a-f]{64}$/:
+    announcement_key == torrent_infohash
+  each of m, name, size, plen, relays appears at most once
+  if relays is present, it has at least one valid ws/wss relay URL
 ```
+
+Clients discover content by filtering kind `30600` and kind `5` events on
+`#x` with the torrent infohash. They use `d` for the author's addressable
+announcement coordinate and replacement slot.
 
 An announcement is a claim, not a proof of possession. A peer proves possession
 by answering a topic-gated `connect` and by serving verifiable metadata and
@@ -298,9 +321,13 @@ Recommended:
 
 | Tag | Meaning |
 | --- | --- |
-| `d` | The identifier, repeated for tag-indexed discovery |
+| `d` | The author's announcement identifier |
 | `e` | The specific announcement event ID being retracted |
 | `p` | The peer that triggered a rejection (advisory) |
+
+For a ZION torrent retraction, exactly one `x` tag MUST also contain the
+64-character lowercase torrent infohash and the literal `sha256` marker.
+Torrent retractions are discovered by filtering kind `5` events on `#x`.
 
 `content` is a human-readable reason and MAY be empty. The event's `pubkey` MUST
 equal the author public key inside every `a` coordinate. A kind `5` event that
@@ -454,8 +481,8 @@ A ZION-compatible relay:
    beyond a small TTL, because stale offers and candidates are useless and can
    interfere with current sessions.
 5. MUST store and forward valid kind `5` retractions as regular events.
-6. MUST index the `d`, `p`, and `e` tags so that filters such as
-   `{"kinds":[30600,5],"#d":["<hash>"]}` and
+6. MUST index the `d`, `x`, `p`, and `e` tags so that filters such as
+   `{"kinds":[30600,5],"#x":["<infohash>"]}` and
    `{"kinds":[21600],"#p":["<pubkey>"]}` work.
 7. SHOULD index the `a` tag for retractions.
 8. MUST NOT rewrite, re-sign, or reorder the fields of a signed event.

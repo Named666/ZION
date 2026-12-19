@@ -26,13 +26,20 @@ semantics.
 Required tags:
 
 ```json
-["d", "<64-hex identifier>"]
-["x", "<64-hex identifier>", "sha256"]
+["d", "<stable announcement identifier>"]
+["x", "<64-lowercase-hex torrent infohash>", "sha256"]
 ```
 
-The `d` value and `x[1]` MUST be identical. `x[2]` MUST be the literal string
-`sha256`. An optional `x[3]` MAY carry an untrusted host or source hint for
-display; it MUST NOT affect identity, validation, or dialing.
+`d` MUST be a non-empty, stable identifier for the author's replaceable
+announcement slot for a torrent. The author MUST reuse it for replacements
+and MUST NOT announce the same `x[1]` under multiple `d` values or reuse a `d`
+value for a different `x[1]`. If `d` is a 64-character lowercase hexadecimal
+value, it MUST equal `x[1]`. Otherwise, `d` is independent of the torrent
+identifier.
+The `x[1]` value is the torrent's SHA-256 infohash and MUST be exactly 64
+lowercase hexadecimal characters. `x[2]` MUST be the literal string `sha256`.
+An optional `x[3]` MAY carry an untrusted host or source hint for display; it
+MUST NOT affect identity, validation, or dialing.
 
 For a torrent, this identifier is the ZIT-02 `info_hash`. A file's SHA-256
 belongs in its per-file Blossom URI when the announcement includes a ZIT-09
@@ -49,10 +56,10 @@ Optional tags, each at most once:
 
 `content` is a free-form description and MAY be empty.
 
-For the content profile, the identifier MUST be 64 lowercase hexadecimal
-characters. Implementations MAY use non-hex identifiers for non-content topics
-outside this specification, but such identifiers cannot be used in a `connect`
-`d` tag and are not covered by the conformance claims here.
+For content discovery, clients identify the torrent with the `x[1]` infohash.
+The announcement's `d` value identifies its addressable replacement slot.
+Implementations MUST use the infohash, not the announcement key, in a
+kind `21600` `connect` `d` tag.
 
 An announcement is a signed claim. It does not prove that the author still has
 the content, that the content is complete, or that the author will answer a
@@ -151,7 +158,7 @@ To discover peers for one or more identifiers, a node subscribes with:
 ```json
 {
   "kinds": [30600, 5],
-  "#d": ["<identifier>", "..."]
+  "#x": ["<64-character torrent infohash>", "..."]
 }
 ```
 
@@ -171,13 +178,14 @@ For each event received:
 receive(event, relay):
   verify_event(event)
   event.pubkey != own_pubkey
-  identifier = d_tag(event)
+  identifier = x_tag[1]
   identifier is in the tracked set for this subscription
 
   if event.kind == 5:
-      if not (a_tag == "30600:" + event.pubkey + ":" + identifier
+      announcement_key = d_tag(event) or third_component(a_tag)
+      if not (a_tag == "30600:" + event.pubkey + ":" + announcement_key
               or e_tag matches a previously seen 30600 from event.pubkey
-                 whose d tag is identifier):
+                 whose x tag is identifier):
           ignore
       record retraction for (event.pubkey, identifier)
       remove sources, waiting, and active dials for that peer
@@ -187,6 +195,7 @@ receive(event, relay):
   if event.kind == 30600:
       x_tag[1] == identifier
       x_tag[2] == "sha256"
+      d_tag(event) is non-empty
       if a retraction from this peer for this identifier has
          created_at >= event.created_at:
           ignore
@@ -271,8 +280,9 @@ A retraction is a kind `5` event with:
 {
   "kind": 5,
   "tags": [
-    ["a", "30600:<author-pubkey>:<identifier>"],
-    ["d", "<identifier>"],
+    ["a", "30600:<author-pubkey>:<announcement-d-value>"],
+    ["d", "<announcement-d-value>"],
+    ["x", "<64-lowercase-hex-torrent-infohash>", "sha256"],
     ["k", "30600"],
     ["e", "<announcement-event-id>"],
     ["p", "<target-peer-pubkey>"]
@@ -286,8 +296,11 @@ Requirements:
 - `a` MUST be present and MUST name the author's own announcement coordinate.
 - The event `pubkey` MUST equal the author public key inside `a`.
 - `k` MUST be `30600`.
-- `d` SHOULD be present and MUST equal the identifier. It is required for
-  discovery subscriptions that filter on `#d`.
+- For a torrent retraction, `x` MUST contain the retracted torrent's infohash
+  and the literal `sha256` marker. It is required for discovery subscriptions
+  that filter on `#x`.
+- `d` SHOULD echo the author's announcement `d` value. It is not the torrent
+  infohash unless the announcement used the infohash as its `d` value.
 - `e` is OPTIONAL. When present, it SHOULD be the event ID of the announcement
   being retracted.
 - `p` is OPTIONAL and advisory. It names the peer that triggered a rejection.
@@ -302,13 +315,14 @@ previously seen announcement from the same author.
 
 ### 6.1 Receiver
 
-On a valid retraction:
+On a valid torrent retraction:
 
-1. Extract the identifier from `d`, or from the third component of `a`.
+1. Extract the torrent infohash from `x[1]` and the announcement key from the
+   third component of `a`.
 2. Verify that the author is the announcement author. For `a`, the pubkey inside
-   the coordinate must equal `event.pubkey`. For an `e`-only retraction, the
-   referenced event must be a previously seen kind `30600` from the same author
-   with the same `d`.
+   the coordinate must equal `event.pubkey`. When matching `e`, the referenced
+   event must be a previously seen kind `30600` from the same author with the
+   same `d` and `x[1]`.
 3. Record `(peer, identifier)` in a retracted set.
 4. Remove the peer from the topic's sources.
 5. Remove the peer from the waiting and active dial sets.
@@ -324,11 +338,12 @@ normally.
 
 ### 6.2 Rejection of a dial
 
-When a responder receives a `connect` with a `d` topic it does not hold:
+When a responder receives a `connect` with a torrent-infohash `d` topic it
+does not hold:
 
 1. It MUST NOT create an offer.
 2. It SHOULD publish a kind `5` retraction with `a` naming its own coordinate
-   for that identifier, `d` for discovery, `k = 30600`, and `p = requester`.
+   for the announcement, `x` for discovery, `k = 30600`, and `p = requester`.
 3. If it has a stale announcement for that identifier, it SHOULD retract it so
    other peers stop dialing too.
 4. It MUST remember that the peer was rejected for this identifier so a repeated
@@ -374,12 +389,12 @@ A ZION-compatible relay:
 
 1. MUST store kind `30600` as parameterized replaceable, keeping the latest event
    per `(pubkey, kind, d)`.
-2. MUST store kind `5` as a regular event and make it available to `#d`
+2. MUST store kind `5` as a regular event and make it available to `#x`
    subscribers.
 3. SHOULD delete or hide the referenced announcement when a valid kind `5` from
    the same author is accepted. NIP-09 permits this, but clients MUST NOT rely on
    it: they must honor kind `5` even if the relay keeps the old event.
-4. MUST index `d` and `p` tags. SHOULD index `a` and `e` tags.
+4. MUST index `d`, `x`, and `p` tags. SHOULD index `a` and `e` tags.
 5. SHOULD deliver retractions to live subscribers even if the relay does not
    implement deletion.
 6. SHOULD preserve the original signed event and not synthesize retractions.
@@ -433,7 +448,7 @@ A conforming discovery implementation:
 
 1. MUST validate kind `30600` and kind `5` events as defined here and in
    ZIT-01.
-2. MUST subscribe with `#d` for tracked identifiers.
+2. MUST subscribe with `#x` for tracked torrent infohashes.
 3. MUST deduplicate events and apply the ordering rules in §3.3 and §7.
 4. MUST dial with the identifier in the `d` tag.
 5. MUST stop dialing a peer that published a valid retraction for the
@@ -452,7 +467,7 @@ A conforming discovery implementation:
 {
   "kind": 30600,
   "tags": [
-    ["d", "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64"],
+    ["d", "hello.txt"],
     ["x", "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64", "sha256"],
     ["name", "hello.txt"],
     ["size", "17"],
@@ -468,8 +483,9 @@ A conforming discovery implementation:
 {
   "kind": 5,
   "tags": [
-    ["a", "30600:<author-pubkey>:12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64"],
-    ["d", "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64"],
+    ["a", "30600:<author-pubkey>:hello.txt"],
+    ["d", "hello.txt"],
+    ["x", "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64", "sha256"],
     ["k", "30600"],
     ["p", "<requester-pubkey>"]
   ],
@@ -480,7 +496,7 @@ A conforming discovery implementation:
 ### 12.3 Discovery filter
 
 ```json
-{"kinds": [30600, 5], "#d": ["12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64"]}
+{"kinds": [30600, 5], "#x": ["12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64"]}
 ```
 
 ## 13. References
