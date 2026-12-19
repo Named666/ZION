@@ -185,14 +185,17 @@ Required tags:
 
 | Tag | Count | Value |
 | --- | --- | --- |
-| `d` | exactly 1 | Stable author-scoped announcement identifier; may be the infohash |
+| `d` | exactly 1 | Author-scoped addressable handle; defaults to the infohash |
 | `x` | exactly 1 | `["x", <64-lowercase-hex-infohash>, "sha256", <host-hint>?]` |
 
 `d` MUST be non-empty and MUST uniquely identify one of this author's
 announcement slots. The author MUST reuse the same `d` when replacing that
-announcement, MUST NOT announce the same `x[1]` under multiple `d` values, and
-MUST NOT reuse a `d` value for a different `x[1]`. If `d` is a 64-character
-lowercase hexadecimal value, it MUST equal `x[1]`.
+announcement, and MUST NOT announce the same `x[1]` under multiple `d`
+values. If no distinct handle is given, `d` MUST be the infohash. A handle
+MAY be mutable: the same author MAY republish the same `d` with a new `x[1]`
+when the content behind the handle changes, and the newer event replaces the
+older one for `(pubkey, 30600, d)`. If `d` is a 64-character lowercase
+hexadecimal value, it MUST equal `x[1]` at the time of publication.
 Otherwise, `d` is independent of the torrent identifier. The `x[1]` value is
 the torrent's SHA-256 infohash and MUST be exactly 64 lowercase hexadecimal
 characters. The third element of `x` MUST be the literal string `sha256`. A
@@ -239,9 +242,11 @@ valid_announcement(event, expected_identifier):
   if relays is present, it has at least one valid ws/wss relay URL
 ```
 
+`x` always carries the torrent's SHA-256 infohash and never a handle.
 Clients discover content by filtering kind `30600` and kind `5` events on
-`#x` with the torrent infohash. They use `d` for the author's addressable
-announcement coordinate and replacement slot.
+`#x` with the torrent infohash, or on `#d` with the announcement handle
+(ZIT-06 §1.1). They also use `d` for the author's addressable announcement
+coordinate and replacement slot.
 
 An announcement is a claim, not a proof of possession. A peer proves possession
 by answering a topic-gated `connect` and by serving verifiable metadata and
@@ -314,20 +319,22 @@ Required for a content retraction:
 
 | Tag | Count | Value |
 | --- | --- | --- |
-| `a` | at least 1 | `30600:<author-pubkey>:<identifier>` |
+| `a` | at least 1 | `30600:<author-pubkey>:<d>`, where `<d>` is the retracted announcement's `d` handle |
 | `k` | 1 | `30600` |
 
 Recommended:
 
 | Tag | Meaning |
 | --- | --- |
-| `d` | The author's announcement identifier |
+| `d` | The author's announcement `d` handle (required for torrent retractions, below) |
 | `e` | The specific announcement event ID being retracted |
 | `p` | The peer that triggered a rejection (advisory) |
 
 For a ZION torrent retraction, exactly one `x` tag MUST also contain the
-64-character lowercase torrent infohash and the literal `sha256` marker.
-Torrent retractions are discovered by filtering kind `5` events on `#x`.
+64-character lowercase torrent infohash and the literal `sha256` marker, and
+the `d` tag MUST echo the retracted announcement's `d` handle. Torrent
+retractions are discovered by filtering kind `5` events on `#x` or on `#d`
+(ZIT-06 §1.1).
 
 `content` is a human-readable reason and MAY be empty. The event's `pubkey` MUST
 equal the author public key inside every `a` coordinate. A kind `5` event that
@@ -362,8 +369,8 @@ client MAY collapse them internally.
 ### 5.2 Happy path
 
 1. **Discover.** The downloader subscribes to kind `30600` and kind `5` events
-   whose `d` tag is one of its tracked identifiers. It validates each event and
-   records the announcer as a source.
+   whose `x` infohash or `d` handle is one of its tracked identifiers. It
+   validates each event and records the announcer as a source.
 2. **Dial.** The downloader publishes a kind `21600` `connect` with
    `p = announcer` and, for content, `d = identifier`. The event ID becomes the
    session ID.

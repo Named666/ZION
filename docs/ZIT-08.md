@@ -238,9 +238,11 @@ Since commit `9c6ad7a`, the stream prefix is `info_hash` resolved relative to
 the service worker's registration scope
 (`new URL('info_hash', self.registration.scope).pathname`). With the default
 scope `/`, the prefix is `/info_hash`, as before. With a scope such as
-`/app/`, the prefix is `/app/info_hash`. The bare prefix with no trailing `/`
-is no longer intercepted. The page helper's `pathname` option still does not
-change what the service worker intercepts.
+`/app/`, the prefix is `/app/info_hash`. Since commit `9c6ad7a`, the bare
+prefix with no trailing `/` is no longer intercepted; earlier commits
+accepted `pathname === '/info_hash'`. §2.3 requires the bare prefix to be
+accepted, so this is a non-normative implementation gap. The page helper's
+`pathname` option still does not change what the service worker intercepts.
 
 ### 2.3 URL mapping
 
@@ -255,8 +257,10 @@ A request has the form:
 - `<file-path>` is one or more path segments. Percent-encoded segments are
   decoded before matching.
 - The query string and fragment are not part of the file identity.
-- `/info_hash` with no trailing path is no longer intercepted (since commit
-  `9c6ad7a`) and falls through to the network.
+- A bare `/info_hash` request, with no trailing `/` or path, MUST always be
+  accepted alongside `/info_hash/...`. The service worker MUST intercept it
+  and either redirect it to `/info_hash/` or resolve it directly to the
+  default entry or directory listing.
 
 Two probe endpoints are handled directly by the service worker without reaching
 the page:
@@ -506,7 +510,8 @@ An implementation claiming this optional profile:
 4. MUST bind ciphertext to its context with AAD if it uses the §1.5 envelope.
 5. MUST NOT claim that the core protocol negotiates encryption.
 6. MUST register a service worker whose scope covers the served URLs.
-7. MUST implement the `/info_hash/<hash>/<path>` mapping and the
+7. MUST implement the `/info_hash/<hash>/<path>` mapping, MUST accept a bare
+   `/info_hash` request (§2.3), and MUST implement the
    service-worker/page message protocol in §2.4.
 8. MUST support `GET`, `HEAD`, and single byte ranges.
 9. MUST verify every byte through the torrent layer before serving it.

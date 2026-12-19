@@ -42,10 +42,12 @@ associations, even when they have the same category.
 | `css` | CSS stylesheet | Stylesheet handle, commonly `name.css` |
 | `app` | Application | App handle; Zappstore interoperability is TODO |
 | `site` | Static website | Site name |
-| `file` | Arbitrary file, such as `.txt` or `.doc` | File handle |
+| `file` | A single file, such as `.txt` or `.doc` | File handle |
+| `folder` | A directory or multi-file object | Folder handle |
 | `other` | An object outside the categories above | Object handle |
 
-Publishers MUST use `package` for packages, folders, and repositories.
+`package` is for packages and repositories. A folder is `folder` unless it is
+published as a package (§1.3).
 
 `audio`, `image`, and `video` are distinct categories. Their handles MAY
 include a file extension, such as `song.mp3`, `cover.png`, or `clip.mp4`, to
@@ -69,7 +71,7 @@ properties from the `app` type alone.
 ```text
 object-tag  := [ "type", object-type, utf8-handle ]
 object-type := "package" | "emoji" | "audio" | "image" | "video"
-             | "html" | "js" | "css" | "app" | "site" | "file" | "other"
+             | "html" | "js" | "css" | "app" | "site" | "file" | "folder" | "other"
 utf8-handle := non-empty UTF-8 string
 ```
 
@@ -86,6 +88,25 @@ association.
 There is no prescribed Unicode normalization or case folding for handles.
 Implementations matching a handle MUST compare its UTF-8 value exactly.
 
+### 1.3 Default categories and inference
+
+When a publisher adds a typed object tag but the client does not specify the
+category, the category is chosen by the shape of the object:
+
+- a single-file object defaults to `file`;
+- a directory or multi-file object defaults to `folder`.
+
+A client MAY refine the default by inference:
+
+- for a single-file object, it MAY infer `audio`, `video`, or `image` from
+  the file extension;
+- for a folder, it MAY infer `package` if the folder contains a `README.md`.
+
+A category the client specifies explicitly is authoritative. Explicit choices
+MUST override both the default and any inference. Inference is a publishing
+convenience only. Resolvers MUST use the category in the signed tag and MUST
+NOT re-infer it (§4).
+
 ## 2. Binding and interpretation
 
 - The second element is the object's category. The third element is the
@@ -95,19 +116,25 @@ Implementations matching a handle MUST compare its UTF-8 value exactly.
 - The typed tag contains no URL or Blossom URI. Existing announcement URL and
   Blossom metadata retain their existing meaning and validation. A typed
   object tag does not create a separate per-object URL association.
-- On kind `30600`, `d` is the author's stable, unique identifier for the
-  addressable announcement. It MAY be the 64-character torrent infohash or a
-  different non-empty identifier. Its tag form is
-  `["d", "<identifier or 64-character infohash>"]`. The author MUST reuse
-  the same `d` when replacing that torrent's announcement and MUST NOT use
-  multiple `d` values for the same `x` infohash. `x` carries the 64-character
-  SHA-256 torrent infohash and MUST use the `sha256` marker. If `d` is a
-  64-character infohash, it MUST equal `x[1]`.
-- The `x` value identifies the torrent across authors and MUST be used for
-  torrent discovery. The `d` value identifies the author's replaceable
-  announcement slot, as defined by ZIT-01 and ZIT-06. It does not change the
-  `d` topic in kind `21600` connect messages, which remains the torrent
+- On kind `30600`, `d` is the author's addressable handle for the
+  announcement. It defaults to the 64-character torrent infohash when no
+  distinct handle is given, and MAY be a different non-empty handle. Its tag
+  form is `["d", "<handle or 64-character infohash>"]`. The author MUST reuse
+  the same `d` when replacing that slot and MUST NOT use multiple `d` values
+  for the same `x` infohash. A handle MAY be mutable: the author MAY
+  republish the same `d` with a new `x[1]`. `x` is always the 64-character
+  SHA-256 torrent infohash, never a handle, and MUST use the `sha256`
+  marker. If `d` is a 64-character lowercase hex value, it MUST equal `x[1]`.
+- The `x` value identifies the torrent across authors. A client MAY look up
+  announcements and retractions by `#x` (exact infohash) or by `#d` (handle),
+  as defined by the identity and lookup model in ZIT-06 §1.1. Retractions
+  carry `x`, `d`, and `a` so both lookups receive them. The `d` value also
+  identifies the author's replaceable announcement slot. It does not change
+  the `d` topic in kind `21600` connect messages, which remains the torrent
   infohash.
+- The typed object `<handle>` and the announcement `d` are separate tags.
+  When a publisher uses a human handle, it SHOULD use the same value for
+  both, so that `#d` lookup finds the typed object by its handle.
 - A typed object tag does not change torrent metadata validation, peer
   transfer, or piece verification. Clients that do not implement this ZIT MAY
   ignore the `type` tag.
@@ -219,8 +246,9 @@ other means.
 ## 4. Interoperability requirements
 
 1. Publishers MUST emit the literal `type` tag name, one defined category,
-   and one non-empty handle. They MUST use `package` for packages, folders,
-   and repositories.
+   and one non-empty handle. They MUST use `package` for packages and
+   repositories, and MUST use `folder` for a folder that is not published as
+   a package, unless the client specifies another category (§1.3).
 2. A torrent MUST have at most one typed object association across all kind
    `30600` announcements: one category and one handle. Repeated announcements
    MAY carry the same association.
@@ -257,7 +285,8 @@ The module is importable as `zion/typed-object.js` through the package's
   It throws a `TypeError` ("Expected a ZIT-11 category and non-empty handle")
   if `category` is not one of the twelve categories in §1.1 (`package`,
   `emoji`, `audio`, `image`, `video`, `html`, `js`, `css`, `app`, `site`,
-  `file`, `other`) or if `handle` is not a non-empty string.
+  `file`, `other`) or if `handle` is not a non-empty string. It does not
+  accept `folder`, which §1.1 adds.
 - `readTypedObject(event)` returns `{ category, handle }` or `null`. It
   returns `null` unless the event is kind `30600` and has exactly one `type`
   tag, and that tag has exactly three elements, a known category, and a
@@ -269,6 +298,12 @@ The module is importable as `zion/typed-object.js` through the package's
   value is validated with `typedObjectTag` before seeding, stored on the
   torrent as `typedObject`, and copied into later announcements as
   `metadata.object`.
+- Implemented: an explicit `opts.object` is used as given. Omitting
+  `opts.object` omits the `type` tag.
+- Not yet implemented (§1.3): defaulting to `file` for a single file or
+  `folder` for a directory or multi-file object; inferring `audio`, `video`,
+  or `image` from a file extension; inferring `package` for a folder that
+  contains `README.md`. The reference client also has no `folder` category.
 - `createAnnouncement` in `signaling.js` adds
   `typedObjectTag(metadata.object.category, metadata.object.handle)` when
   `metadata.object` is set. The tag is appended after `m`, `name`, `size`,
@@ -292,6 +327,14 @@ available for callers that do their own matching.
 `["x", identifier, "sha256"]` with the same identifier, the torrent
 infohash. The reference publisher therefore cannot yet emit a `d` value that
 is a separate handle, although §2 and ZIT-06 allow it.
+
+Retraction and lookup gaps against ZIT-06 §1.1:
+
+- Kind `5` retractions carry `d` (the infohash) and `a` but no `x`, so a
+  subscriber filtering kind `5` by `#x` does not receive them.
+- Discovery subscribes with `{kinds: [30600], "#x": hashes}` and
+  `{kinds: [5], "#d": hashes}`, so announcements are never looked up by
+  `#d`.
 
 ## References
 
