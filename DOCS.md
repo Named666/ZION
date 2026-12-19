@@ -25,10 +25,13 @@ ZION is a JavaScript Nostr toolkit with an additional browser peer-to-peer conte
 | [ZIT-06](docs/ZIT-06.md) | Discovery, announcement replacement and retraction | `dht.js`, `signaling.js`, `nips/09.js` | `protocol.html`, `architecture.html` |
 | [ZIT-07](docs/ZIT-07.md) | Relay publication plus Chord DSHT identity, 256-bit placement, and nested locality tiers | `dht.js`, `routing.js`, `nips/65.js`, `tools.js` | `protocol.html`, `architecture.html` |
 | [ZIT-08](docs/ZIT-08.md) | Optional encryption helper and browser serving profile | `encryption.js`, `browserServer.js`, `sw-zion.js` | `api.html`, `architecture.html` |
+| [ZIT-13](docs/ZIT-13.md) | Chord-DSHT storage ring, author placement, `dsht_view`, signed storage proofs, peer federation | Relay side: zion-relay `src/core/dsht.c`, `src/storage/storage_dsht.c` | — |
+| [ZIT-14](docs/ZIT-14.md) | Web of trust relay admission, vouching, bans, signed relay-hint admission | Relay side: zion-relay `src/nips/wot.c`, `src/storage/storage_participants.c` | — |
+| [ZIT-15](docs/ZIT-15.md) | Private direct message admission (NIP-17/NIP-59), participant-only reads, isolation from replication | Relay side: zion-relay `src/nips/nip17.c` | — |
 
-ZIT-01 through ZIT-07 are drafts. ZIT-08 is explicitly experimental/optional. A ZIT describes the custom ZION interoperability profile; it does not imply the corresponding behavior is implemented or fully conformant. Check the implementation notes in the ZIT and the current source before relying on a requirement.
+ZIT-01 through ZIT-07 and ZIT-13 through ZIT-15 are drafts. ZIT-08 is explicitly experimental/optional. A ZIT describes the custom ZION interoperability profile; it does not imply the corresponding behavior is implemented or fully conformant. Check the implementation notes in the ZIT and the current source before relying on a requirement.
 
-ZION's intended global discovery path is the Nostr Chord DSHT implemented by compatible relays. For this integration, NIP-11 `self` is the relay node ID; ZION's 64-hex public-key and SHA-256 content keys share the 256-bit placement space. The companion [relay DSHT design](../../backend/nostrogotho/docs/CHORD-DSHT.html) currently describes a federation-scoped node token, so the identity mapping between that token and NIP-11 `self` must be resolved before claiming interoperability. ZION's code has not yet implemented the intended ring lookup and four-tier fallback.
+ZION's intended global discovery path is the Nostr Chord DSHT implemented by compatible relays. For this integration, NIP-11 `self` is the relay node ID; ZION's 64-hex public-key and SHA-256 content keys share the 256-bit placement space. The relay implementation (zion-relay `main`) now uses the raw 32-byte NIP-11 `self` key as the ring position, with no hashed node token; the relay-side storage contract is [ZIT-13](docs/ZIT-13.md). ZION's code has not yet implemented the intended ring lookup and four-tier fallback.
 
 ## Source map
 

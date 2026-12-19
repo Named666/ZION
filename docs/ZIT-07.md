@@ -7,7 +7,7 @@
 | Status | Draft |
 | Layer | Control |
 | Requires | ZIT-01, ZIT-06 |
-| Depends on | ZIT-01, ZIT-06, NIP-01, NIP-11, NIP-42, NIP-65 |
+| Depends on | ZIT-01, ZIT-06, ZIT-13, NIP-01, NIP-11, NIP-42, NIP-65 |
 | Supersedes | — |
 
 ## Abstract
@@ -19,6 +19,11 @@ identity, ring, and locality contract needed to find relevant relay records.
 The relay DSHT handles distributed lookup and placement; ZION consumes those
 results and retains responsibility for validating events, content metadata,
 and pieces.
+
+Relay-side Chord-DSHT storage, placement by author, the `dsht_view` ring
+commitment, signed storage proofs, and peer federation are defined in ZIT-13.
+Relay admission by web of trust is ZIT-14. This document covers the client
+side and the identity, coordinate, and latency-tier contract shared by both.
 
 ## 1. Relay URLs and policy
 
@@ -306,7 +311,9 @@ Given an eligible ordered ring, the Chord successor of a key is the first node
 ID whose unsigned value is greater than or equal to that key; if none exists,
 wrap to the smallest node ID. This deterministic successor rule is the base placement primitive. Replication,
 if enabled by the DSHT policy, walks to subsequent distinct eligible nodes in
-ring order.
+ring order. For stored events, the placement key is the author's raw public
+key, and the holders are the owner plus `R` clockwise backups (default
+`R = 3`); see ZIT-13 §3.
 
 ### 8.3 Nested latency rings and global fallback
 
@@ -337,7 +344,8 @@ attempt cap, and concurrency cap. Deduplicate candidates by canonical relay
 identity across tiers so a relay is not queried twice. Measure relay RTT
 separately from peer/provider fetch time. RTT changes may change which tier is
 tried first; they MUST NOT by themselves change global placement or trigger
-content migration/deletion.
+content migration/deletion. The relay applies the same tiers when choosing
+read sources; storage placement uses only the global ring (ZIT-13 §3.3).
 
 ### 8.4 How the DSHT and ZION cooperate
 
@@ -398,7 +406,8 @@ ZION and the relay DSHT, NIP-11 `self` to node-ID mapping, exact threshold
 vectors (35/36/71/72/215/216 ms, unknown and stale RTT), wraparound, empty and
 singleton views, duplicate identity suppression, and bounded widening through
 global fallback. Test lookup behavior against the compatible relay implementation;
-unit tests of a local sort are insufficient.
+unit tests of a local sort are insufficient. §16 provides shared vectors
+computed with the relay implementation's ring code.
 
 ## 9. Subscription limits and batching
 
@@ -545,11 +554,114 @@ A conforming routing implementation:
 }]
 ```
 
-## 15. References
+## 16. Conformance test vectors
+
+These vectors were computed with the ring code of the reference relay
+(zion-relay `main`, `src/util/ring.c` and its SHA-256) and independently
+recomputed in Python. All values agreed. Member labels `M0`–`M3` are the
+secp256k1 generator multiplied by 1–4; `M4` is a small key chosen to test
+ordering near zero.
+
+### 16.1 Coordinates and ordering
+
+```text
+M0 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+M1 c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+M2 f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9
+M3 e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13
+M4 00000000000000000000000000000000000000000000000000000000000000ff
+```
+
+Sorted ascending by unsigned big-endian value, leading zero bytes preserved:
+`M4, M0, M1, M3, M2`. Note that `M3` (`e4…`) sorts before `M2` (`f9…`), and
+`M4` sorts first despite being numerically small.
+
+NIP-11 node ID mapping: `self` = `M0` (upper or lower case hex, or its `npub`)
+gives node ID `M0`. A document with no valid `self` but a valid `pubkey` gives
+no DSHT node ID (ZIT-13 §2).
+
+### 16.2 Clockwise distance mod `2^256`
+
+`clockwise_distance(a, b) = (b - a) mod 2^256`
+
+| From | To | Distance (hex) |
+| --- | --- | --- |
+| `M2` | `M4` | `06cf75fe6da73cefb6cbb07a0762add64ace37ba7c90664f79fe0eec431fca06` |
+| `M4` | `M0` | `79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81699` |
+| `ff…ff` | `00…00` | `00…01` (wraparound) |
+| `00…00` | `ff…ff` | `ff…ff` |
+| `M0` | `M0` | `00…00` |
+
+An implementation that reduces modulo the secp256k1 group order produces
+different distances for these inputs whenever the subtraction wraps.
+
+### 16.3 Successor, owner, and `owner + R` holders
+
+Five members `M0`–`M4`, ring order as above. Holders are listed owner first,
+then clockwise.
+
+| Key | Successor (owner) | Holders, `R = 3` | Holders, `R = 1` |
+| --- | --- | --- | --- |
+| `00…00` | `M4` | `M4 M0 M1 M3` | `M4 M0` |
+| `00…00ff` | `M4` (key equals member) | `M4 M0 M1 M3` | `M4 M0` |
+| `00…0100` | `M0` | `M0 M1 M3 M2` | `M0 M1` |
+| `M0` | `M0` (key equals member) | `M0 M1 M3 M2` | `M0 M1` |
+| `a0` followed by 62 zeros | `M1` | `M1 M3 M2 M4` | `M1 M3` |
+| `M2` | `M2` | `M2 M4 M0 M1` | `M2 M4` |
+| `ff…ff` | `M4` (wraparound) | `M4 M0 M1 M3` | `M4 M0` |
+
+Edge cases: an empty member set has no successor. A singleton ring returns
+its only member for every key and every `want`.
+
+### 16.4 Latency tiers
+
+| Measured RTT | Tier |
+| --- | --- |
+| 0 ms | 1 (`< 36 ms`) |
+| 35 ms | 1 (`< 36 ms`) |
+| 36 ms | 2 (`< 72 ms`) |
+| 71 ms | 2 (`< 72 ms`) |
+| 72 ms | 3 (`< 216 ms`) |
+| 215 ms | 3 (`< 216 ms`) |
+| 216 ms | Global |
+| 1000 ms | Global |
+| Unknown | Global |
+| Older than 2 days | Global (treated as unknown) |
+
+Widening lookup. Same five members, with tiers: `M0` tier 3, `M1` tier 1,
+`M2` global, `M3` tier 2, `M4` not choosable. For key `a0…00` (and also for
+`ff…ff`), asking for `want` distinct relays returns:
+
+| `want` | Choice order |
+| --- | --- |
+| 1 | `M1` |
+| 2 | `M1 M3` |
+| 3 | `M1 M3 M0` |
+| 4 | `M1 M3 M0 M2` |
+| 5 | `M1 M3 M0 M2` |
+
+Within a tier the walk goes clockwise from the key's successor; widening adds
+only relays not yet chosen, and an unchoosable relay is skipped.
+
+### 16.5 `dsht_view` v4
+
+`dsht_view = hex(SHA256(0x04 || R || sorted member keys))` (ZIT-13 §4).
+
+```text
+R = 3, members M0..M4: 610e95dfb92274e267ef8bb447e024e48b115e21f2260da2587f87f24b2c39d9
+R = 0, members M0..M4: 2e20aa1796096bf83ca287215dc4f4bfd79ce48f23e4a4bd31cc5a9e197f4d2c
+R = 3, members M0..M3: 83b28764238198b5f277279ff7a0d68001bc28778fbded5064461f0c713367cd
+```
+
+The same value MUST result for any input order of the member list.
+
+## 17. References
 
 - ZIT-01: ZION Protocol Core.
 - ZIT-03: WebRTC Signaling.
 - ZIT-06: Discovery and Retraction.
+- ZIT-13: Chord-DSHT Storage Ring, Placement, and Peer Federation.
+- ZIT-14: Web of Trust Relay Admission and Vouching.
 - NIP-01: Basic protocol flow description.
 - NIP-11: Relay information document.
 - NIP-42: Authentication of clients to relays.
