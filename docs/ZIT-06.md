@@ -58,7 +58,7 @@ Optional tags, each at most once:
 `content` is a free-form description and MAY be empty.
 
 For content discovery, clients identify the torrent with the `x[1]` infohash
-or the announcement with its `d` handle (§1.1). The `d` value also identifies
+or the announcement with its author-scoped `a` coordinate (§1.1). The `d` value also identifies
 the author's addressable replacement slot.
 
 Implementations MUST use the infohash, not the announcement key, in a
@@ -68,43 +68,52 @@ An announcement is a signed claim. It does not prove that the author still has
 the content, that the content is complete, or that the author will answer a
 dial. Those facts are established by the signaling and piece exchange.
 
-## 1.1 Identity and lookup model
+## 1.1 Content-addressing contract
 
-ZION uses two identifiers on kind `30600` announcements and kind `5`
-retractions. ZIT-01, ZIT-02, ZIT-07, and ZIT-11 use the same model.
+ZION uses one content-addressing contract on kind `30600` announcements and
+kind `5` retractions. ZIT-01, ZIT-02, ZIT-07, ZIT-11, and ZIT-12 use the same
+contract.
 
-| Tag | Value | Role |
+| Name | Value | Role |
 | --- | --- | --- |
-| `x` | Always the 64-character lowercase hex SHA-256 torrent infohash, with the `sha256` marker | Content identity. `#x` is content-addressed lookup by exact infohash |
-| `d` | The author's addressable handle for the announcement. Defaults to the infohash when no distinct handle is given | Addressable replacement slot `(pubkey, 30600, d)`. `#d` is handle-addressed lookup |
+| `x` | The immutable 64-character lowercase hex SHA-256 torrent infohash, with the `sha256` marker | Content identity. `#x` is content-addressed lookup by exact infohash |
+| `d` | The author's mutable handle for the announcement. Defaults to `x` when no distinct handle is given | Addressable replacement slot `(pubkey, 30600, d)` |
+| `a` | The canonical coordinate `30600:<author-pubkey>:<d>` | Author-scoped handle identity. `#a` is handle lookup and names the slot a retraction removes |
 
 Rules:
 
 1. `x[1]` MUST be the SHA-256 infohash. It MUST NOT carry a handle or any
    other value.
 2. `d` MUST be non-empty. If the publisher gives no distinct handle, `d` MUST
-   be the infohash. If `d` is 64 lowercase hex characters, it MUST equal
-   `x[1]`.
-3. A handle MAY be mutable: the same author MAY republish the same `d` with a
-   new `x[1]` when the content behind the handle changes. The newer event
-   replaces the older one for `(pubkey, 30600, d)` under the usual
-   addressable replacement rules (§7). An author MUST NOT announce the same
-   `x[1]` under more than one `d`.
-4. Lookup MAY be by `#x` or by `#d`:
+   be `x[1]`. If `d` is 64 lowercase hex characters, it MUST equal `x[1]`.
+3. A handle is author-scoped and MAY be mutable: the same author MAY
+   republish the same `d` with a new `x[1]` when the content behind the
+   handle changes. The newer event replaces the older one for
+   `(pubkey, 30600, d)` under the usual addressable replacement rules (§7).
+   An author MUST NOT announce the same `x[1]` under more than one `d`.
+   Different authors MAY use the same `d`; their `a` coordinates differ.
+4. Lookup uses `#x` or `#a`:
    - **By infohash (`#x`).** Finds announcements of that exact torrent from
      any author, and their retractions.
-   - **By handle (`#d`).** Finds announcements under that handle, and their
-     retractions. A handle is author-scoped in meaning, so a lookup by handle
-     SHOULD also constrain `authors` when the handle is meant to name one
-     author's object. Without `authors`, the result is every author's
-     announcement with that `d`.
+   - **By handle (`#a`).** Finds the announcements of one author under one
+     handle, and their retractions, with
+     `"#a": ["30600:<author-pubkey>:<handle>"]`. Because the coordinate
+     includes the author, handles never collide across authors.
+   - A client MUST NOT rely on a bare `#d` filter for handle lookup. `#d`
+     matches every author's announcements with that `d`.
    - A client MAY subscribe with both filters in one `REQ`.
-5. A torrent retraction (kind `5`) MUST carry both:
+5. A torrent retraction is a NIP-09 deletion request (kind `5`). NIP-09
+   defines `e` tags (event IDs) and `a` tags (addressable coordinates), and
+   says deletion requests SHOULD include a `k` tag for the kind. A torrent
+   retraction MUST carry:
+   - `["a", "30600:<author>:<announcement d>"]`, so `#a` subscribers
+     receive it and the retracted slot is named;
    - `["x", "<infohash>", "sha256"]`, so `#x` subscribers receive it;
-   - `["d", "<announcement d>"]` and `["a", "30600:<author>:<announcement d>"]`,
-     so `#d` subscribers receive it and the retracted slot is named.
-   When `d` is the infohash, the `d` and `x[1]` values are equal, but both
-   tags are still present.
+   - `["k", "30600"]`.
+   It SHOULD carry `["e", "<announcement event id>"]` when the event ID is
+   known. A `d` tag is not needed and MUST NOT be relied on for discovery.
+   When `d` is the infohash, the coordinate ends in the infohash, but `x` is
+   still present.
 6. Kind `21600` `connect` messages keep the infohash in their `d` topic. That
    `d` is a signaling topic, not an announcement handle.
 
@@ -205,20 +214,20 @@ To discover peers by infohash, a node subscribes with:
 }
 ```
 
-To discover announcements and retractions by handle, a node subscribes with:
+To discover announcements and retractions by handle, a node subscribes with
+the author's coordinate:
 
 ```json
 {
   "kinds": [30600, 5],
-  "#d": ["<handle>", "..."],
-  "authors": ["<author pubkey>"]
+  "#a": ["30600:<author-pubkey>:<handle>", "..."]
 }
 ```
 
-The `authors` constraint is RECOMMENDED for handle lookup (§1.1). A node MAY
-send both filters in one `REQ`. Because every torrent announcement and
-retraction carries both `x` and `d` (§1.1), either subscription receives both
-kinds.
+A node MAY send both filters in one `REQ`. Because every torrent announcement
+is named by its coordinate `30600:<pubkey>:<d>` and every torrent retraction
+carries both that `a` coordinate and `x` (§1.1), either subscription receives
+both kinds.
 
 The subscription is batched per relay: one discovery subscription can carry many
 identifiers. A node SHOULD register the subscription before publishing an
@@ -238,7 +247,8 @@ receive(event, relay):
   event.pubkey != own_pubkey
   identifier = x_tag[1]            (the torrent infohash)
   lookup_key = identifier for an #x subscription,
-               d_tag(event) for an #d subscription
+               "30600:" + event.pubkey + ":" + d_tag(event) for kind 30600,
+               an a_tag value for kind 5, on an #a subscription
   lookup_key is in the tracked set for this subscription
   identifier is a valid 64-lowercase-hex infohash
 
@@ -379,11 +389,11 @@ Requirements:
 - `k` MUST be `30600`.
 - For a torrent retraction, `x` MUST contain the retracted torrent's infohash
   and the literal `sha256` marker. It is required for discovery subscriptions
-  that filter on `#x`. Together with `d` and `a`, it lets both `#x` and `#d`
+  that filter on `#x`. Together with `a`, it lets both `#x` and `#a`
   subscribers receive the retraction (§1.1).
-- `d` MUST echo the author's announcement `d` value, so `#d` subscribers
-  receive the retraction. It is not the torrent infohash unless the
-  announcement used the infohash as its `d` value.
+- `d` MAY echo the author's announcement `d` value. It is not used for
+  discovery. It is not the torrent infohash unless the announcement used the
+  infohash as its `d` value.
 - `e` is OPTIONAL. When present, it SHOULD be the event ID of the announcement
   being retracted.
 - `p` is OPTIONAL and advisory. It names the peer that triggered a rejection.
@@ -532,7 +542,7 @@ A conforming discovery implementation:
 1. MUST validate kind `30600` and kind `5` events as defined here and in
    ZIT-01.
 2. MUST support discovery by `#x` for tracked torrent infohashes, and SHOULD
-   support discovery by `#d` for tracked handles.
+   support discovery by `#a` for tracked author-handle coordinates.
 3. MUST deduplicate events and apply the ordering rules in §3.3 and §7.
 4. MUST dial with the identifier in the `d` tag.
 5. MUST stop dialing a peer that published a valid retraction for the
@@ -588,7 +598,7 @@ By infohash:
 By handle:
 
 ```json
-{"kinds": [30600, 5], "#d": ["hello.txt"], "authors": ["<author-pubkey>"]}
+{"kinds": [30600, 5], "#a": ["30600:<author-pubkey>:hello.txt"]}
 ```
 
 ## 13. References

@@ -244,7 +244,8 @@ valid_announcement(event, expected_identifier):
 
 `x` always carries the torrent's SHA-256 infohash and never a handle.
 Clients discover content by filtering kind `30600` and kind `5` events on
-`#x` with the torrent infohash, or on `#d` with the announcement handle
+`#x` with the torrent infohash, or on `#a` with the author-scoped
+coordinate `30600:<author-pubkey>:<d>`
 (ZIT-06 §1.1). They also use `d` for the author's addressable announcement
 coordinate and replacement slot.
 
@@ -326,15 +327,16 @@ Recommended:
 
 | Tag | Meaning |
 | --- | --- |
-| `d` | The author's announcement `d` handle (required for torrent retractions, below) |
+| `d` | The author's announcement `d` handle (not used for discovery) |
 | `e` | The specific announcement event ID being retracted |
 | `p` | The peer that triggered a rejection (advisory) |
 
 For a ZION torrent retraction, exactly one `x` tag MUST also contain the
 64-character lowercase torrent infohash and the literal `sha256` marker, and
-the `d` tag MUST echo the retracted announcement's `d` handle. Torrent
-retractions are discovered by filtering kind `5` events on `#x` or on `#d`
-(ZIT-06 §1.1).
+and the `a` tag MUST name the retracted announcement's coordinate
+`30600:<author-pubkey>:<d>`. The `e` tag SHOULD name the announcement event
+ID when it is known. Torrent retractions are discovered by filtering kind `5`
+events on `#x` or on `#a` (ZIT-06 §1.1).
 
 `content` is a human-readable reason and MAY be empty. The event's `pubkey` MUST
 equal the author public key inside every `a` coordinate. A kind `5` event that
@@ -369,7 +371,7 @@ client MAY collapse them internally.
 ### 5.2 Happy path
 
 1. **Discover.** The downloader subscribes to kind `30600` and kind `5` events
-   whose `x` infohash or `d` handle is one of its tracked identifiers. It
+   whose `x` infohash or `a` coordinate is one of its tracked identifiers. It
    validates each event and records the announcer as a source.
 2. **Dial.** The downloader publishes a kind `21600` `connect` with
    `p = announcer` and, for content, `d = identifier`. The event ID becomes the
