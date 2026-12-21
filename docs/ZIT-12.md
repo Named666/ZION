@@ -22,13 +22,16 @@ A Git repository announcement MUST be a valid kind `30600` event under
 ZIT-01 and ZIT-06, and MUST include exactly one typed-object tag of this form:
 
 ```json
-["type", "package", "<repository-handle>"]
+["type", "package"]
 ```
 
-The repository handle is the public name used to resolve the repository. The
+The `package` category is also used for Git repositories. The repository
+handle is the announcement's `d` value, the public name used to resolve the
+repository. The `type` tag carries no handle. The
 announcement's `x` tag identifies the exact torrent snapshot. A publisher MAY
-publish a later snapshot under the same package handle; each distinct torrent
-MUST have its own `d` value as required by ZIT-01. When an author has more than
+publish a later snapshot under the same package handle: the announcement `d`
+is the handle and keeps its value while `x` changes to the new snapshot's
+infohash (ZIT-06 §1.1). When an author has more than
 one valid snapshot for the same handle, clients MUST select the event with the
 greatest `created_at`; if timestamps tie, they MUST select the event with the
 lexicographically lowest event ID. Clients MUST verify the selected event and
@@ -75,8 +78,9 @@ decoded to its public key. A NIP-05 identifier MUST be resolved according to
 NIP-05, and the helper MUST use the resulting public key as the author. The
 `<identifier>` MUST be either a repository handle or a 64-character lowercase
 hexadecimal torrent infohash. For a handle, the helper MUST select a valid
-announcement by that author whose type is `package` and whose handle matches
-exactly. For an infohash, it MUST select a valid announcement by that author
+announcement by that author whose type is `package` and whose `d` handle
+matches exactly. The author-scoped lookup filter is `#a` with
+`30600:<author-pubkey>:<handle>` (ZIT-06 §1.1). For an infohash, it MUST select a valid announcement by that author
 whose `x[1]` matches exactly.
 
 The optional `<relay-hint>` is one URL path component. A value containing a
@@ -146,14 +150,17 @@ and its configured relays for matching valid kind `30600` events. An event's
 `relays` tag MAY supply additional relay hints.
 
 When the URL has exactly one path component and it ends in `.html`, `.js`, or
-`.css`, the client MUST resolve it as a domain-root web file. The file
-extension selects the ZIT-11 type (`html`, `js`, or `css`, respectively), and
-the type tag's handle MUST exactly match the URL component. For example, a
+`.css`, the client MUST resolve it as a domain-root web file. The
+announcement MUST have the ZIT-11 type `file`, and its `d` handle MUST
+exactly match the URL component. The optional `m` hint MAY name the media
+type (`text/html`, `text/javascript`, or `text/css`). For example, a
 publisher can make `nostr://exampledomain.com/index.html` work by announcing
 the file as:
 
 ```json
-["type", "html", "index.html"]
+["d", "index.html"],
+["type", "file"],
+["m", "text/html"]
 ```
 
 The selected torrent MUST contain exactly one root file with that filename.
@@ -162,9 +169,9 @@ Clients SHOULD use the corresponding media type when serving the file, and
 MUST apply their normal security policies for active HTML and JavaScript.
 
 For a one-component path that does not end in `.html`, `.js`, or `.css`, the
-component is a ZIT-11 `site` handle and the client MUST serve its root
+component is a ZIT-11 `site` handle (the announcement `d`) and the client MUST serve its root
 `index.html`. When the URL has at least two path components, the first
-component is a ZIT-11 `site` handle and the remaining components are the file
+component is a ZIT-11 `site` handle (the announcement `d`) and the remaining components are the file
 path within that site's verified torrent file tree. The client MUST match the
 site handle exactly.
 

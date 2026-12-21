@@ -230,13 +230,19 @@ The service worker:
 - calls `skipWaiting()` on install and `clients.claim()` on activate;
 - accepts an explicit `{ type: "ZION_CLAIM_CLIENTS" }` message and replies with
   `{ type: "ZION_CLAIM_COMPLETE" }` or `{ type: "ZION_CLAIM_FAILED", error }`;
-- intercepts `fetch` events whose path is `/info_hash` or starts with
-  `/info_hash/`;
-- does not intercept any other path.
+- intercepts `fetch` events that are same-origin and whose path starts with
+  the stream prefix followed by `/`;
+- does not intercept any other path, including a cross-origin request.
 
-A custom prefix is possible only if the service worker is changed to match it.
-The page helper's `pathname` option does not change what the service worker
-intercepts.
+Since commit `9c6ad7a`, the stream prefix is `info_hash` resolved relative to
+the service worker's registration scope
+(`new URL('info_hash', self.registration.scope).pathname`). With the default
+scope `/`, the prefix is `/info_hash`, as before. With a scope such as
+`/app/`, the prefix is `/app/info_hash`. Since commit `9c6ad7a`, the bare
+prefix with no trailing `/` is no longer intercepted; earlier commits
+accepted `pathname === '/info_hash'`. §2.3 requires the bare prefix to be
+accepted, so this is a non-normative implementation gap. The page helper's
+`pathname` option still does not change what the service worker intercepts.
 
 ### 2.3 URL mapping
 
@@ -251,8 +257,10 @@ A request has the form:
 - `<file-path>` is one or more path segments. Percent-encoded segments are
   decoded before matching.
 - The query string and fragment are not part of the file identity.
-- `/info_hash` with no trailing path is also intercepted and normally returns
-  404 because no file path matches.
+- A bare `/info_hash` request, with no trailing `/` or path, MUST always be
+  accepted alongside `/info_hash/...`. The service worker MUST intercept it
+  and either redirect it to `/info_hash/` or resolve it directly to the
+  default entry or directory listing.
 
 Two probe endpoints are handled directly by the service worker without reaching
 the page:
@@ -306,7 +314,12 @@ After the initial response object, the page sends:
 | `null` | End of stream |
 
 The service worker builds a `ReadableStream` from these messages. If the
-consumer cancels the stream, the port is closed.
+consumer cancels the stream, the service worker posts `{ cancel: true }` to
+the page and closes the port, and the page aborts the file iterator.
+
+The service worker forwards a request only to the window client that made it
+when `event.clientId` identifies one; otherwise it asks all window clients, as
+before.
 
 The initial response object is:
 
@@ -326,7 +339,7 @@ object of HTTP header names to string values.
 
 ### 2.5 Page-side server
 
-`createBrowserServer({ pathname = "/info_hash" })` returns:
+`createBrowserServer({ pathname = "/info_hash", allowFile })` returns:
 
 ```text
 { pathname, attachTorrent(torrent, opts?), detachTorrent(torrent) }
@@ -337,6 +350,13 @@ object of HTTP header names to string values.
 - `detachTorrent` removes the entry for `torrent.info_hash`.
 - The page listens for service-worker `message` events with `type === "info_hash"`
   and handles each transferred port.
+- `allowFile(file)` is optional. When set, a matched file for which it returns
+  a falsy value is answered with `404`, `text/plain`, body `NOTFOUND`.
+- When the service worker reports that the consumer cancelled the response, it
+  posts `{ cancel: true }` on the port. The page aborts the file read for that
+  request. If the torrent was attached with `opts.signal`, either signal aborts
+  the read. The port is closed when handling finishes.
+
 
 A page SHOULD create one browser server per origin. Multiple servers all receive
 the same request, and the first valid response wins, so a request can be served
@@ -374,6 +394,7 @@ The reference helper emits:
 | Header | Value |
 | --- | --- |
 | `Content-Type` | Media type from the file or extension |
+| `X-Content-Type-Options` | `nosniff` (since commit `9c6ad7a`) |
 | `Accept-Ranges` | `bytes` |
 | `Expires` | `0` |
 | `Cache-Control` | `no-cache, no-store, must-revalidate, max-age=0` |
@@ -439,6 +460,7 @@ whole backing buffer and change the apparent byte length.
 | No page replies within 30 s | `504` |
 | Unknown info hash | `404`, body `NOTFOUND` |
 | Unknown file | `404`, diagnostic body |
+| File rejected by `allowFile` | `404`, body `NOTFOUND` |
 | Unsatisfiable range | `416` |
 | File iterator throws after headers | stream ends; the HTTP status cannot change |
 | Malformed request URL | request falls through or returns `404` |
@@ -488,7 +510,8 @@ An implementation claiming this optional profile:
 4. MUST bind ciphertext to its context with AAD if it uses the §1.5 envelope.
 5. MUST NOT claim that the core protocol negotiates encryption.
 6. MUST register a service worker whose scope covers the served URLs.
-7. MUST implement the `/info_hash/<hash>/<path>` mapping and the
+7. MUST implement the `/info_hash/<hash>/<path>` mapping, MUST accept a bare
+   `/info_hash` request (§2.3), and MUST implement the
    service-worker/page message protocol in §2.4.
 8. MUST support `GET`, `HEAD`, and single byte ranges.
 9. MUST verify every byte through the torrent layer before serving it.

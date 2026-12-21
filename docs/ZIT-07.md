@@ -7,7 +7,7 @@
 | Status | Draft |
 | Layer | Control |
 | Requires | ZIT-01, ZIT-06 |
-| Depends on | ZIT-01, ZIT-06, NIP-01, NIP-11, NIP-42, NIP-65 |
+| Depends on | ZIT-01, ZIT-06, ZIT-13, NIP-01, NIP-11, NIP-42, NIP-65 |
 | Supersedes | — |
 
 ## Abstract
@@ -19,6 +19,11 @@ identity, ring, and locality contract needed to find relevant relay records.
 The relay DSHT handles distributed lookup and placement; ZION consumes those
 results and retains responsibility for validating events, content metadata,
 and pieces.
+
+Relay-side Chord-DSHT storage, placement by author, NIP-77 reconciliation,
+and peer federation are defined in ZIT-13.
+Relay admission by web of trust is ZIT-14. This document covers the client
+side and the identity, coordinate, and latency-tier contract shared by both.
 
 ## 1. Relay URLs and policy
 
@@ -144,9 +149,42 @@ logic.
 
 ### 5.2 Discovery
 
+Discovery follows the identity and lookup model in ZIT-06 §1.1. A client
+discovers by infohash, by handle, or by both:
+
 ```json
-{"kinds": [30600, 5], "#d": ["<identifier>", "..."]}
+[
+  {"kinds": [30600, 5], "#x": ["<infohash>", "..."]},
+  {"kinds": [30600, 5], "#a": ["30600:<author>:<handle>", "..."]}
+]
 ```
+
+- `#x` is content-addressed lookup by the exact SHA-256 infohash. `x` always
+  carries the infohash.
+- `#a` is handle-addressed lookup by the author-scoped coordinate
+  `30600:<author>:<d>`. `d` is the author's handle and defaults to the
+  infohash. A mutable handle keeps its `d` while its `x` changes on
+  republish, so a handle lookup finds the current snapshot. Because the
+  coordinate names the author, handles never collide across authors. A bare
+  `#d` filter MUST NOT be relied on for handle lookup.
+
+Every torrent retraction is a NIP-09 deletion request carrying `a`, `x`, and
+`k` = `30600` (ZIT-06 §1.1), so either filter delivers both kinds.
+
+Implementation note (commit `9c6ad7a`, non-normative). The reference client
+subscribes with
+
+```json
+[
+  {"kinds": [30600], "#x": ["<identifier>", "..."]},
+  {"kinds": [5], "#d": ["<identifier>", "..."]}
+]
+```
+
+This is an implementation gap. It never looks up announcements by handle (`#a`), and
+its kind `5` retractions carry `d` (set to the infohash) but no `x` tag, so a
+subscriber filtering kind `5` by `#x` does not receive them. The gap is to be
+aligned in code later.
 
 One per relay, batched over all tracked identifiers that should be discovered on
 that relay. The client updates the subscription when the tracked set changes.
@@ -210,8 +248,12 @@ A retraction SHOULD be published to:
 3. The relay on which the rejected `connect` arrived, when the retraction is a
    rejection response.
 
-Because discovery subscriptions filter on `#d`, every retraction MUST carry the
-identifier in a `d` tag (ZIT-06).
+Every torrent retraction MUST carry the infohash in an `x` tag, the
+announcement's coordinate `30600:<author>:<d>` in an `a` tag, and
+`["k", "30600"]`, so that it
+reaches subscribers looking up by `#x` and subscribers looking up by `#a`
+(ZIT-06 §1.1, §5). At commit `9c6ad7a` the reference retraction carries `d`
+but no `x`; this is a non-normative implementation gap.
 
 ### 6.4 Kind 10002 relay lists
 
@@ -306,7 +348,9 @@ Given an eligible ordered ring, the Chord successor of a key is the first node
 ID whose unsigned value is greater than or equal to that key; if none exists,
 wrap to the smallest node ID. This deterministic successor rule is the base placement primitive. Replication,
 if enabled by the DSHT policy, walks to subsequent distinct eligible nodes in
-ring order.
+ring order. For stored events, the placement key is the author's raw public
+key, and the holders are the owner plus `R` clockwise backups (default
+`R = 3`); see ZIT-13 §3.
 
 ### 8.3 Nested latency rings and global fallback
 
@@ -337,7 +381,8 @@ attempt cap, and concurrency cap. Deduplicate candidates by canonical relay
 identity across tiers so a relay is not queried twice. Measure relay RTT
 separately from peer/provider fetch time. RTT changes may change which tier is
 tried first; they MUST NOT by themselves change global placement or trigger
-content migration/deletion.
+content migration/deletion. The relay applies the same tiers when choosing
+read sources; storage placement uses only the global ring (ZIT-13 §3.3).
 
 ### 8.4 How the DSHT and ZION cooperate
 
@@ -398,7 +443,8 @@ ZION and the relay DSHT, NIP-11 `self` to node-ID mapping, exact threshold
 vectors (35/36/71/72/215/216 ms, unknown and stale RTT), wraparound, empty and
 singleton views, duplicate identity suppression, and bounded widening through
 global fallback. Test lookup behavior against the compatible relay implementation;
-unit tests of a local sort are insufficient.
+unit tests of a local sort are insufficient. §16 provides shared vectors
+computed with the relay implementation's ring code.
 
 ## 9. Subscription limits and batching
 
@@ -445,8 +491,8 @@ A relay that wants to serve ZION clients should:
 3. Treat `30600` as addressable; do not keep multiple current events for the
    same `(pubkey, kind, d)`.
 4. Treat `21600` as ephemeral; do not replay stale signals.
-5. Deliver `5` events to `#d` and `#a` subscribers.
-6. Support `#d`, `#p`, and `#e` filters.
+5. Deliver `5` events to `#x`, `#a`, and `#d` subscribers.
+6. Support `#x`, `#a`, `#d`, `#p`, and `#e` filters.
 7. Send `EOSE`, `OK`, `CLOSED`, and `AUTH` with meaningful reasons.
 8. Allow event sizes large enough for SDP offers and answers (at least 64 KiB
    RECOMMENDED).
@@ -486,7 +532,8 @@ A conforming routing implementation:
 4. MUST publish announcements to the author's write relays and topic hints.
 5. MUST publish signals to at least the source relay and fall back to other
    known relays.
-6. MUST publish retractions with a `d` tag so `#d` subscribers see them.
+6. MUST publish retractions with an `x` tag (infohash), a `k` tag of
+   `k` = `30600`, and an `a` coordinate so `#x` and `#a` subscribers see them.
 7. SHOULD implement NIP-65 read/write routing and NIP-11 identity discovery.
 8. SHOULD implement exponential backoff for failed publications.
 9. MUST use the Chord DSHT integration and identity/tier rules in §8 when
@@ -519,13 +566,10 @@ A conforming routing implementation:
 ### 14.3 Batched discovery subscription
 
 ```json
-["REQ", "<sub-id>", {
-  "kinds": [30600, 5],
-  "#d": [
+["REQ", "<sub-id>",
+  {"kinds": [30600, 5], "#x": [
     "12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64",
-    "<another-identifier>"
-  ]
-}]
+    "<another-infohash>"]}]
 ```
 
 ### 14.4 Publication
@@ -545,11 +589,115 @@ A conforming routing implementation:
 }]
 ```
 
-## 15. References
+## 16. Conformance test vectors
+
+These vectors were computed with the ring code of the reference relay
+(zion-relay `main`, `src/util/ring.c` and its SHA-256) and independently
+recomputed in Python. All values agreed. Member labels `M0`–`M3` are the
+secp256k1 generator multiplied by 1–4; `M4` is a small key chosen to test
+ordering near zero.
+
+### 16.1 Coordinates and ordering
+
+```text
+M0 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+M1 c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+M2 f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9
+M3 e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13
+M4 00000000000000000000000000000000000000000000000000000000000000ff
+```
+
+Sorted ascending by unsigned big-endian value, leading zero bytes preserved:
+`M4, M0, M1, M3, M2`. Note that `M3` (`e4…`) sorts before `M2` (`f9…`), and
+`M4` sorts first despite being numerically small.
+
+NIP-11 node ID mapping: `self` = `M0` (upper or lower case hex, or its `npub`)
+gives node ID `M0`. A document with no valid `self` but a valid `pubkey` gives
+no DSHT node ID (ZIT-13 §2).
+
+### 16.2 Clockwise distance mod `2^256`
+
+`clockwise_distance(a, b) = (b - a) mod 2^256`
+
+| From | To | Distance (hex) |
+| --- | --- | --- |
+| `M2` | `M4` | `06cf75fe6da73cefb6cbb07a0762add64ace37ba7c90664f79fe0eec431fca06` |
+| `M4` | `M0` | `79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81699` |
+| `ff…ff` | `00…00` | `00…01` (wraparound) |
+| `00…00` | `ff…ff` | `ff…ff` |
+| `M0` | `M0` | `00…00` |
+
+An implementation that reduces modulo the secp256k1 group order produces
+different distances for these inputs whenever the subtraction wraps.
+
+### 16.3 Successor, owner, and `owner + R` holders
+
+Five members `M0`–`M4`, ring order as above. Holders are listed owner first,
+then clockwise.
+
+| Key | Successor (owner) | Holders, `R = 3` | Holders, `R = 1` |
+| --- | --- | --- | --- |
+| `00…00` | `M4` | `M4 M0 M1 M3` | `M4 M0` |
+| `00…00ff` | `M4` (key equals member) | `M4 M0 M1 M3` | `M4 M0` |
+| `00…0100` | `M0` | `M0 M1 M3 M2` | `M0 M1` |
+| `M0` | `M0` (key equals member) | `M0 M1 M3 M2` | `M0 M1` |
+| `a0` followed by 62 zeros | `M1` | `M1 M3 M2 M4` | `M1 M3` |
+| `M2` | `M2` | `M2 M4 M0 M1` | `M2 M4` |
+| `ff…ff` | `M4` (wraparound) | `M4 M0 M1 M3` | `M4 M0` |
+
+Edge cases: an empty member set has no successor. A singleton ring returns
+its only member for every key and every `want`.
+
+### 16.4 Latency tiers
+
+| Measured RTT | Tier |
+| --- | --- |
+| 0 ms | 1 (`< 36 ms`) |
+| 35 ms | 1 (`< 36 ms`) |
+| 36 ms | 2 (`< 72 ms`) |
+| 71 ms | 2 (`< 72 ms`) |
+| 72 ms | 3 (`< 216 ms`) |
+| 215 ms | 3 (`< 216 ms`) |
+| 216 ms | Global |
+| 1000 ms | Global |
+| Unknown | Global |
+| Older than 2 days | Global (treated as unknown) |
+
+Widening lookup. Same five members, with tiers: `M0` tier 3, `M1` tier 1,
+`M2` global, `M3` tier 2, `M4` not choosable. For key `a0…00` (and also for
+`ff…ff`), asking for `want` distinct relays returns:
+
+| `want` | Choice order |
+| --- | --- |
+| 1 | `M1` |
+| 2 | `M1 M3` |
+| 3 | `M1 M3 M0` |
+| 4 | `M1 M3 M0 M2` |
+| 5 | `M1 M3 M0 M2` |
+
+Within a tier the walk goes clockwise from the key's successor; widening adds
+only relays not yet chosen, and an unchoosable relay is skipped.
+
+### 16.5 Shared JSON fixture
+
+The vectors in §16.1–§16.4 are published as
+[`docs/conformance/dsht-ring-vectors.json`](conformance/dsht-ring-vectors.json)
+so that zion-relay (`ctest`) and ZION (`npm test`) check the same values. The
+fixture uses zero-based tier numbers: `0` is `< 36 ms`, `1` is `< 72 ms`, `2`
+is `< 216 ms`, and `3` is global fallback, matching the relay's `ring_tier`.
+In `placements`, `replicas` is `R`, the number of additional clockwise
+holders, so `holders` lists the owner plus `R` backups.
+
+The `dsht_view` commitment of earlier drafts is no longer normative (ZIT-13
+§4.1).
+
+## 17. References
 
 - ZIT-01: ZION Protocol Core.
 - ZIT-03: WebRTC Signaling.
 - ZIT-06: Discovery and Retraction.
+- ZIT-13: Chord-DSHT Storage Ring, Placement, and Peer Federation.
+- ZIT-14: Web of Trust Relay Admission and Vouching.
 - NIP-01: Basic protocol flow description.
 - NIP-11: Relay information document.
 - NIP-42: Authentication of clients to relays.
