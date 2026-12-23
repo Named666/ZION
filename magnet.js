@@ -1,6 +1,6 @@
 import { sha256 as digestSha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { bencode } from 'zion/utils.js';
+import { bencode, blobChunks } from 'zion/utils.js';
 
 // Parse a ZION magnet and return the 64-character torrent info hash.
 export function parseMagnet(magnetUrl) {
@@ -85,10 +85,7 @@ async function buildPieces(files, pieceLength, onProgress) {
   let soFar=0, pieceBuffers = [], buffer=[];
   let rem = 0;
   for (const file of files) {
-    const reader = file.stream()[Symbol.asyncIterator]();
-    while (true) {
-      const { value, done } = await reader.next();
-      if (done) break;
+    for await (const value of blobChunks(file)) {
       buffer.push(value);
       rem += value.length;
       while (rem >= pieceLength) {

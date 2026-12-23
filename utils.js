@@ -2,6 +2,25 @@
 import * as bip39 from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 
+// Some WebViews support Blob streams but not ReadableStream async iteration.
+export async function* blobChunks(blob) {
+    const stream = blob.stream?.();
+    if (stream?.[Symbol.asyncIterator]) {
+        yield* stream;
+    } else if (stream?.getReader) {
+        const reader = stream.getReader();
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) return;
+                yield value;
+            }
+        } finally { reader.releaseLock(); }
+    } else {
+        yield new Uint8Array(await blob.arrayBuffer());
+    }
+}
+
 export function toBase64Url(str) {
     return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }

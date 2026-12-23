@@ -292,6 +292,9 @@ export class DHT extends EventEmitter {
         if (senderPubkey === me || recipients.length !== 1 || recipients[0][1] !== me || ops.length !== 1) return;
         const op = ops[0][1];
         if (!['connect', 'ping', 'pong', 'offer', 'answer', 'candidate'].includes(op)) return;
+        // Applications may scope a signaling session to a consenting peer or
+        // reserve topicless connections for a separate session.
+        if (this.opts?.acceptSignal && !this.opts.acceptSignal(senderPubkey, op, tags('d')[0]?.[1])) return;
         if (['connect', 'ping', 'pong'].includes(op) && event.content !== '') return;
         if (op === 'connect' || op === 'ping') {
             if (refs.length) return;
