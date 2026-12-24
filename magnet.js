@@ -8,7 +8,7 @@ export function parseMagnet(magnetUrl) {
   try {
     const url = new URL(magnetUrl);
     if (url.protocol !== 'magnet:') return null;
-    const match = /^urn:btih:([a-f0-9]{64})$/i.exec(url.searchParams.get('xt') || '');
+    const match = /^urn:256ih:([a-f0-9]{64})$/i.exec(url.searchParams.get('xt') || '');
     return match ? match[1].toLowerCase() : null;
   } catch { return null; }
 }
@@ -54,7 +54,7 @@ export function parseTorrentMagnet(input) {
 
 export function torrentMagnet(hash, { name, author, relays = [] } = {}) {
   if (!/^[0-9a-f]{64}$/i.test(hash)) throw new TypeError('Expected a SHA-256 infohash');
-  let link = 'magnet:?xt=urn:btih:' + hash.toLowerCase();
+  let link = 'magnet:?xt=urn:256ih:' + hash.toLowerCase();
   if (name && name !== hash) link += '&dn=' + encodeURIComponent(name);
   for (const url of relayHints(relays)) link += '&tr=' + encodeURIComponent(url);
   if (/^[0-9a-f]{64}$/i.test(author || '')) link += '&pubkey=' + author.toLowerCase();
@@ -162,7 +162,7 @@ export async function createTorrent(files, opts = {}, onProgress) {
   const be = bencode(meta);
   const beBuf = be;
   const info_hash = computeTorrentInfoHash(info);
-  let magnet = `magnet:?xt=urn:btih:${info_hash}&dn=${encodeURIComponent(name)}`;
+  let magnet = `magnet:?xt=urn:256ih:${info_hash}&dn=${encodeURIComponent(name)}`;
   let trackers = [];
   if (opts.trackers && Array.isArray(opts.trackers)) {
     trackers = opts.trackers.flat();
@@ -178,5 +178,5 @@ export async function createTorrent(files, opts = {}, onProgress) {
 export async function createRoom(roomName) {
     if (typeof roomName !== 'string' || !roomName.length) throw new Error('Room name required');
     const info_hash = Array.from(await sha256(new TextEncoder().encode(roomName)), b => b.toString(16).padStart(2, '0')).join('');
-    return { info_hash, magnet: 'magnet:?xt=urn:btih:' + info_hash + '&dn=' + encodeURIComponent(roomName) + '&type=chat' };
+    return { info_hash, magnet: 'magnet:?xt=urn:256ih:' + info_hash + '&dn=' + encodeURIComponent(roomName) + '&type=chat' };
 }

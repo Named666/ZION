@@ -149,7 +149,7 @@ info_hash = SHA-256(bencode(info_dictionary))
 It is exactly 32 bytes and is serialized as 64 lowercase hex characters. The
 bencoded `info` dictionary and the piece hashing rules are defined in ZIT-02.
 
-> **BitTorrent interoperability warning.** ZION uses the `urn:btih:` prefix in
+> **BitTorrent interoperability warning.** ZION uses the `urn:256ih:` prefix in
 > magnet links but the digest is SHA-256, not the 20-byte SHA-1 v1 BitTorrent
 > info hash. ZION torrents are not drop-in BitTorrent v1 torrents.
 

@@ -135,7 +135,7 @@ A receiver MUST recompute this hash from received metadata and MUST reject the
 metadata if it differs from the identifier it requested. This check is the
 root of content integrity in ZION.
 
-> **Compatibility note.** ZION magnets use `urn:sha256:` followed by the
+> **Compatibility note.** ZION magnets use `urn:256ih:` followed by the
 > 32-byte SHA-256 info hash. `urn:btih:` conventionally denotes a 20-byte
 > BitTorrent v1 SHA-1 info hash and MUST NOT be used for a ZION torrent.
 
@@ -165,7 +165,7 @@ file-format compatibility only.
 A ZION magnet link has the form:
 
 ```text
-magnet:?xt=urn:sha256:<64-hex-info-hash>
+magnet:?xt=urn:256ih:<64-hex-info-hash>
         [&dn=<display-name>]
         [&tr=<relay-url> ...]
         [&relay=<relay-url> ...]
@@ -176,7 +176,7 @@ magnet:?xt=urn:sha256:<64-hex-info-hash>
 
 Parameters are standard URL query parameters and are percent-encoded. Parameter
 order is not significant. `xt` is required and MUST contain exactly the
-`urn:sha256:` form followed by 64 hexadecimal characters. The parser MUST
+`urn:256ih:` form followed by 64 hexadecimal characters. The parser MUST
 lowercase the hash. A bare 64-hex string MAY be accepted as shorthand for a
 magnet with no hints.
 
@@ -244,7 +244,7 @@ hash even if the file bytes are identical.
 A conforming parser:
 
 1. Accepts either a bare 64-hex string or a `magnet:` URL.
-2. Requires `xt=urn:sha256:<64 hex>` and lowercases the digest.
+2. Requires `xt=urn:256ih:<64 hex>` and lowercases the digest.
 3. Rejects `urn:btih` and any 40-hex SHA-1 infohash; neither is a ZION
    content identifier.
 4. Sanitizes `tr` and `relay` values according to the relay-hint rules in section 6.2.
@@ -283,7 +283,7 @@ but MUST NOT be treated as authenticated metadata.
   bytes.
 - A **metadata consumer** MUST verify the info hash, the `pieces` length, and
   every piece digest before trusting the data.
-- A **magnet generator** MUST emit `xt=urn:sha256:<64-hex-info-hash>`, MUST
+- A **magnet generator** MUST emit `xt=urn:256ih:<64-hex-info-hash>`, MUST
   sanitize relay and backup hints, and MUST NOT emit more than four relay
   hints.
 - A **magnet parser** MUST distinguish a ZION SHA-256 magnet from a BitTorrent
@@ -350,7 +350,7 @@ Torrent info hash (`info_hash`):
 Magnet:
 
 ```text
-magnet:?xt=urn:sha256:12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64&dn=hello.txt&server=https%3A%2F%2Ffiles.example&blossom=https%3A%2F%2Fblossom.example
+magnet:?xt=urn:256ih:12ba520afc9977a77a3d9042c9f8022abfa7c9a8efcc8e1637cda69130cbcc64&dn=hello.txt&server=https%3A%2F%2Ffiles.example&blossom=https%3A%2F%2Fblossom.example
 ```
 
 ### 10.2 Outer metadata
