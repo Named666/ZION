@@ -270,7 +270,7 @@ A client that receives a magnet with relay hints SHOULD:
 2. Subscribe to kind `30600` and kind `5` events with `#x = [identifier]` on the
    hinted relays, plus its own relays.
 3. Validate that an announcement's `x[1]` equals the identifier and that
-   `x[2]` is `sha256`.
+   `x[2]` is `sha256`or `256ih`.
 4. Dial only peers whose announcements pass validation.
 
 The `dn` and `pubkey` parameters MAY be used for display and relay-list lookup,
