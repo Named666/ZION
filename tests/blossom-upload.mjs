@@ -24,7 +24,7 @@ test('legacy and canonical SHA-256 magnets parse; generators emit only 256ih', a
     const link = 'magnet:?xt=urn:' + urn + ':' + hash.toUpperCase();
     assert.equal(parseMagnet(link), hash);
     assert.equal(parseTorrentMagnet(link).hash, hash);
-    assert.equal(parseMagnet('magnet:?xt=urn:' + urn + ':' + 'ab'.repeat(20)), null);
+    assert.equal(parseMagnet('magnet:?xt=urn:' + urn + ':' + 'ab'.repeat(20)), urn === 'btih' ? 'ab'.repeat(20) : null);
   }
   assert.equal(parseMagnet('magnet:?xt=urn:unknown:' + hash), null);
   assert.equal(torrentMagnet(hash), 'magnet:?xt=urn:256ih:' + hash);
@@ -32,4 +32,10 @@ test('legacy and canonical SHA-256 magnets parse; generators emit only 256ih', a
     assert.ok(result.magnet.startsWith('magnet:?xt=urn:256ih:'));
     assert.equal(parseMagnet(result.magnet), result.info_hash);
   }
+});
+
+test('conventional BTIH and NIP-35 input normalization', () => {
+  const hash = '00'.repeat(20);
+  assert.equal(parseMagnet('magnet:?xt=urn:btih:' + 'A'.repeat(32)), hash);
+  assert.equal(parseTorrentMagnet({kind:2003,tags:[['x',hash],['tracker','wss://tracker.example']]}).hash, hash);
 });
