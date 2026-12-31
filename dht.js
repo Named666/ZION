@@ -292,6 +292,9 @@ export class DHT extends EventEmitter {
         if (senderPubkey === me || recipients.length !== 1 || recipients[0][1] !== me || ops.length !== 1) return;
         const op = ops[0][1];
         if (!['connect', 'ping', 'pong', 'offer', 'answer', 'candidate'].includes(op)) return;
+        // Applications may scope a signaling session to a consenting peer or
+        // reserve topicless connections for a separate session.
+        if (this.opts?.acceptSignal && !this.opts.acceptSignal(senderPubkey, op, tags('d')[0]?.[1])) return;
         if (['connect', 'ping', 'pong'].includes(op) && event.content !== '') return;
         if (op === 'connect' || op === 'ping') {
             if (refs.length) return;
@@ -545,9 +548,10 @@ export class DHT extends EventEmitter {
      * @returns {Promise<Torrent>} The created Torrent instance
      */
     async add(magnetUri, opts = {}) {
-        await this._ensureIdentity();
         const parsed = parseTorrentMagnet(magnetUri);
-        if (!parsed) throw new Error('Expected a SHA-256 infohash or a Nostr torrent magnet');
+        if (!parsed) throw new Error('Expected a torrent magnet, SHA-256 infohash or NIP-35 event');
+        if (parsed.format === 'bittorrent-v1') throw new Error('BitTorrent v1 transport is not implemented yet');
+        await this._ensureIdentity();
         const { hash: info_hash, author, relays } = parsed;
         const magnet = /^magnet:/i.test(magnetUri.trim()) ? magnetUri.trim() : null;
 

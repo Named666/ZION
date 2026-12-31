@@ -1,15 +1,25 @@
 import { sha256 as digestSha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { bencode } from 'zion/utils.js';
+import { bencode, blobChunks } from 'zion/utils.js';
 
-// Parse a ZION magnet and return the 64-character torrent info hash.
+// Parse native SHA-256 and conventional BitTorrent v1 identities.
 export function parseMagnet(magnetUrl) {
   if (typeof magnetUrl !== 'string') return null;
   try {
     const url = new URL(magnetUrl);
     if (url.protocol !== 'magnet:') return null;
-    const match = /^urn:btih:([a-f0-9]{64})$/i.exec(url.searchParams.get('xt') || '');
-    return match ? match[1].toLowerCase() : null;
+    const match = /^urn:(?:256ih|btih):([a-f0-9]{64})$/i.exec(url.searchParams.get('xt') || '');
+    if (match) return match[1].toLowerCase();
+    const legacy = /^urn:btih:([a-f0-9]{40}|[a-z2-7]{32})$/i.exec(url.searchParams.get('xt') || '');
+    if (!legacy) return null;
+    if (legacy[1].length === 40) return legacy[1].toLowerCase();
+    let acc = 0, bits = 0, out = '';
+    for (const char of legacy[1].toUpperCase()) {
+      acc = (acc << 5) | 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char);
+      bits += 5;
+      if (bits >= 8) { bits -= 8; out += ((acc >>> bits) & 255).toString(16).padStart(2, '0'); }
+    }
+    return out;
   } catch { return null; }
 }
 
@@ -39,12 +49,19 @@ export function relayHints(values) {
 }
 
 export function parseTorrentMagnet(input) {
+  if (input?.kind === 2003 && Array.isArray(input.tags)) {
+    const hashes = input.tags.filter(t => t[0] === 'x');
+    if (hashes.length !== 1 || !/^[a-f0-9]{40}$/i.test(hashes[0][1])) return null;
+    return { hash: hashes[0][1].toLowerCase(), format: 'bittorrent-v1', relays: [],
+      trackers: input.tags.filter(t => t[0] === 'tracker' && typeof t[1] === 'string').map(t => t[1]) };
+  }
   if (typeof input !== 'string') return null;
   const value = input.trim();
   if (/^[0-9a-f]{64}$/i.test(value)) return { hash: value.toLowerCase(), relays: [] };
   const hash = parseMagnet(value);
   if (!hash) return null;
   const params = new URL(value).searchParams;
+  if (hash.length === 40) return { hash, format: 'bittorrent-v1', relays: [], trackers: params.getAll('tr') };
   const key = params.get('pubkey');
   return {
     hash, relays: relayHints([...params.getAll('tr'), ...params.getAll('relay')]),
@@ -54,7 +71,7 @@ export function parseTorrentMagnet(input) {
 
 export function torrentMagnet(hash, { name, author, relays = [] } = {}) {
   if (!/^[0-9a-f]{64}$/i.test(hash)) throw new TypeError('Expected a SHA-256 infohash');
-  let link = 'magnet:?xt=urn:btih:' + hash.toLowerCase();
+  let link = 'magnet:?xt=urn:256ih:' + hash.toLowerCase();
   if (name && name !== hash) link += '&dn=' + encodeURIComponent(name);
   for (const url of relayHints(relays)) link += '&tr=' + encodeURIComponent(url);
   if (/^[0-9a-f]{64}$/i.test(author || '')) link += '&pubkey=' + author.toLowerCase();
@@ -85,10 +102,7 @@ async function buildPieces(files, pieceLength, onProgress) {
   let soFar=0, pieceBuffers = [], buffer=[];
   let rem = 0;
   for (const file of files) {
-    const reader = file.stream()[Symbol.asyncIterator]();
-    while (true) {
-      const { value, done } = await reader.next();
-      if (done) break;
+    for await (const value of blobChunks(file)) {
       buffer.push(value);
       rem += value.length;
       while (rem >= pieceLength) {
@@ -165,7 +179,7 @@ export async function createTorrent(files, opts = {}, onProgress) {
   const be = bencode(meta);
   const beBuf = be;
   const info_hash = computeTorrentInfoHash(info);
-  let magnet = `magnet:?xt=urn:btih:${info_hash}&dn=${encodeURIComponent(name)}`;
+  let magnet = `magnet:?xt=urn:256ih:${info_hash}&dn=${encodeURIComponent(name)}`;
   let trackers = [];
   if (opts.trackers && Array.isArray(opts.trackers)) {
     trackers = opts.trackers.flat();
@@ -181,5 +195,5 @@ export async function createTorrent(files, opts = {}, onProgress) {
 export async function createRoom(roomName) {
     if (typeof roomName !== 'string' || !roomName.length) throw new Error('Room name required');
     const info_hash = Array.from(await sha256(new TextEncoder().encode(roomName)), b => b.toString(16).padStart(2, '0')).join('');
-    return { info_hash, magnet: 'magnet:?xt=urn:btih:' + info_hash + '&dn=' + encodeURIComponent(roomName) + '&type=chat' };
+    return { info_hash, magnet: 'magnet:?xt=urn:256ih:' + info_hash + '&dn=' + encodeURIComponent(roomName) + '&type=chat' };
 }

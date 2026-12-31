@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Proposed ZION protocol for holder-controlled membership credentials and privacy-preserving Nostr event check-in.">
+<title>ZIT-16 — Membership and Event Check-in</title>
+<style>
+:root{color-scheme:dark;--paper:#080d0c;--ink:#e8f5f2;--muted:#9ab2ad;--line:#20342f;--pine:#00e6c3;--surface:#0e1715;--code:#101b18;--soft:#10221e}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 50% -30%,#10352d 0,var(--paper) 58%);color:var(--ink);font:16px/1.68 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}a{color:var(--pine);text-underline-offset:.18em}.wrap{width:min(1080px,calc(100% - 40px));margin:auto}.top{position:sticky;top:0;z-index:5;background:#080d0cf2;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 0}.brand{color:var(--ink);text-decoration:none;font-weight:800;letter-spacing:.08em}.top nav,.foot nav{display:flex;gap:8px 14px;flex-wrap:wrap}.top nav a{text-decoration:none;color:var(--muted);font-size:.88rem}.hero{padding:52px 0 35px}.eyebrow,.kicker{font-size:.75rem;text-transform:uppercase;letter-spacing:.15em;color:var(--pine);font-weight:800}.hero h1{font-size:clamp(2.8rem,7vw,5rem);line-height:.96;letter-spacing:-.07em;margin:.28em 0}.hero p,.intro{max-width:820px;color:#b5c9c4;font-size:1.08rem}.badge{display:inline-block;border:1px solid #ad8b48;background:#211c10;color:#f5d98d;padding:4px 10px;border-radius:99px;font-size:.76rem;font-weight:700}.section{border-top:1px solid var(--line);padding:30px 0 44px}.section h2{font-size:2rem;line-height:1.1;letter-spacing:-.04em;margin:.1em 0 .6em}.section h3{margin:1.35em 0 .35em}.panel,.diagram{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px;margin:18px 0;overflow:auto}.panel p:first-child{margin-top:0}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px}.card h3{margin:.1em 0}.card p{color:var(--muted);margin:.4em 0 0}.note{padding:16px 18px;border-left:3px solid var(--pine);background:var(--soft);border-radius:0 12px 12px 0;margin:18px 0}.warning{border-left-color:#c6a150}table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);margin:16px 0}th,td{text-align:left;vertical-align:top;padding:11px 13px;border-bottom:1px solid var(--line)}th{color:#7fffea;background:var(--soft);font-size:.8rem;text-transform:uppercase;letter-spacing:.07em}tr:last-child td{border:0}code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}code{background:var(--code);border-radius:4px;padding:.08em .28em}.code{white-space:pre;overflow:auto;background:#101b18;border:1px solid var(--line);border-radius:12px;padding:16px;font:.84rem/1.6 ui-monospace,monospace;color:#d8f7ef}.toc{display:flex;gap:8px;flex-wrap:wrap}.toc a{background:var(--soft);border:1px solid #24564b;padding:5px 9px;border-radius:8px;text-decoration:none;font-size:.85rem}.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.flow div{background:var(--soft);border:1px solid #24564b;border-radius:12px;padding:14px}.flow b{display:block;color:#7fffea}.flow span{font-size:.9rem;color:var(--muted)}.foot{border-top:1px solid var(--line);padding:20px 0 42px;color:var(--muted);font-size:.86rem}
+@media(max-width:760px){.top{align-items:flex-start;flex-direction:column}.grid,.flow{grid-template-columns:1fr}.hero{padding:38px 0 25px}.section h2{font-size:1.7rem}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top"><a class="brand" href="index.html">ZION / field guide</a><nav aria-label="Documentation"><a href="index.html">Home</a><a href="protocol.html">Protocol</a><a href="architecture.html">Architecture</a><a href="index.html#zits">ZIT specs</a></nav></header>
+<main>
+<section class="hero">
+<div class="eyebrow">ZION Interoperability Text · membership</div>
+<h1>ZIT-16: Membership and Event Check-in</h1>
+<p><span class="badge">Draft · proposed protocol</span></p>
+<p>This text defines a Nostr-based flow for a member to prove a membership predicate and check in to an event without publishing a reusable identity or a public attendee list. The holder keeps their credential and identity key. A self-hosted verifier checks the proof. Nostr carries public event and policy references and, where a compatible private verifier relay is used, the check-in request and receipt.</p>
+<div class="note warning"><strong>Implementation status:</strong> this is a proposal, not a shipped feature, deployed service, assigned NIP, selected proof suite, or certification claim. Proof-format and credential-format adapters remain open decisions.</div>
+<nav class="toc" aria-label="Sections"><a href="#roles">Roles</a><a href="#records">Records</a><a href="#flow">Flow</a><a href="#wire">Wire profile</a><a href="#privacy">Privacy</a><a href="#offline">Offline</a><a href="#security">Security</a><a href="#conformance">Conformance</a></nav>
+</section>
+
+<section class="section" id="scope"><div class="kicker">1 / Scope</div><h2>Membership proof, not a universal identity registry</h2>
+<p class="intro">The first deployment target is an organization that issues member or qualification credentials and wants privacy-preserving admission/check-in. Examples include an association, cooperative, training provider, or event organizer. ZIT-16 does not define civil identity proofing, credential issuance policy, payments, ticket transfers, ballot casting, or an identity database.</p>
+<div class="grid">
+<div class="card"><h3>What gets proven</h3><p>A configured predicate such as “holds a current membership credential for organization O” or “holds an active credential in event category C.”</p></div>
+<div class="card"><h3>What stays with the holder</h3><p>Credential contents, identity attributes, the long-lived identity key, and the decision to present a proof.</p></div>
+<div class="card"><h3>What the verifier learns</h3><p>The requested predicate passed, the policy and issuer context, and an event-scoped nullifier used to prevent a second check-in.</p></div>
+<div class="card"><h3>What Nostr provides</h3><p>Signed event descriptions, discoverable issuer/verifier policy, and transport. Relays do not become a central identity authority.</p></div>
+</div></section>
+
+<section class="section" id="roles"><div class="kicker">2 / Trust model</div><h2>Issuer, holder, organizer, verifier</h2>
+<table><thead><tr><th>Role</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td>Issuer</td><td>Verifies membership according to its own rules and issues a credential. Publishes signed issuer keys and policy/status information. The issuer—not the ZION relay—asserts what the credential means.</td></tr>
+<tr><td>Holder</td><td>Controls the credential and identity key. Generates a fresh proof for a specific event request and can use a non-correlatable, event-scoped identifier.</td></tr>
+<tr><td>Organizer</td><td>Publishes the event, chooses the membership policy, operates the verifier, and sets check-in and retention rules.</td></tr>
+<tr><td>Verifier</td><td>Runs the ZION verifier SDK inside the organizer's environment, or an optional self-hosted ZION relay verifier extension. It validates proof and replay rules; it does not issue identities or keep credential contents.</td></tr>
+<tr><td>Nostr relay</td><td>Stores/forwards public metadata according to its policy. In verifier mode it may validate ephemeral ZIT-16 submissions. A public relay must not expose check-in proofs or attendee identifiers by default.</td></tr>
+</tbody></table>
+<p>The holder's Nostr identity key is not automatically the membership identifier. A proof should bind to a key or secret without disclosing the long-lived public key. If a member chooses to disclose a name or stable member number, that is an explicit higher-disclosure mode.</p></section>
+
+<section class="section" id="records"><div class="kicker">3 / Nostr records</div><h2>Public event and policy; private credential</h2>
+<h3>Event announcement</h3>
+<p>Use a NIP-52 date-based event (<code>kind:31922</code>) or time-based event (<code>kind:31923</code>). The event coordinate is the stable event reference. A revised event must not silently change the membership policy or already-issued check-in challenge; the organizer publishes a new policy/challenge version and closes the old one.</p>
+<h3>Membership policy manifest</h3>
+<p>A signed, addressable manifest identifies the issuer, membership namespace, allowed credential schema, accepted proof adapter/version, and status policy. The proposed kind is <code>30079</code>, subject to registry collision review before implementation. Its content is public and contains no member list, individual credential, or personal attribute.</p>
+<div class="code">{
+  "kind": 30079,
+  "tags": [
+    ["d", "zion-membership:org.example:general"],
+    ["name", "Example Organization Membership"],
+    ["issuer", "&lt;issuer-pubkey-hex&gt;"],
+    ["schema", "org.example.membership/v1"],
+    ["proof", "adapter-id/version"],
+    ["status", "status-policy-reference"],
+    ["version", "1"]
+  ],
+  "content": ""
+}</div>
+<p>The event's <code>pubkey</code> must be an authorized issuer or policy authority. A client rejects manifests with unknown signers, incompatible versions, expired keys, or an unsupported proof adapter. This manifest is a discovery and policy reference; it is not an authority registry by itself.</p>
+<h3>Credential and status material</h3>
+<p>The credential is held by the member and is never published as a public Nostr event. Credential issuance may use an encrypted Nostr message or another issuer/holder transport, but the issuance protocol is not defined here. Public status data, if needed by the chosen proof system, must avoid exposing a member-level revocation identifier. A signed status snapshot can be distributed over Nostr and cached by self-hosted verifiers.</p></section>
+
+<section class="section" id="flow"><div class="kicker">4 / Protocol flow</div><h2>From membership credential to check-in receipt</h2>
+<div class="flow"><div><b>1. Issue</b><span>Organization issues a private credential to the holder.</span></div><div><b>2. Publish</b><span>Organizer publishes event and signed membership policy reference.</span></div><div><b>3. Challenge</b><span>Verifier creates a short-lived event-scoped challenge.</span></div><div><b>4. Prove</b><span>Holder sends a fresh proof bound to the event and challenge.</span></div></div>
+<ol>
+<li>The organizer publishes a NIP-52 event and a signed policy manifest.</li>
+<li>The organizer's verifier creates a challenge with a cryptographically random nonce, verifier audience, event coordinate, policy version, issue time, and expiry. The challenge is signed by the organizer/verifier key.</li>
+<li>The holder checks the issuer/policy, asks for only the required predicate, and creates a zero-knowledge proof. The proof binds to the challenge, organizer audience, event coordinate, policy hash, expiry, event-scoped nullifier, and a one-time Nostr signing key.</li>
+<li>The holder signs a ZIT-16 proof-submission event with the one-time key and sends it to the designated verifier over a self-hosted/private relay or local SDK endpoint.</li>
+<li>The verifier checks the Nostr signature, proof, issuer trust, credential status policy, challenge freshness, audience, event policy, and nullifier. It atomically marks the event-scoped nullifier as spent.</li>
+<li>The verifier returns an accept/reject result and, on success, a signed receipt to the holder. Repeating the same proof is rejected as a duplicate; a retry may return the same receipt if policy allows.</li>
+</ol>
+<div class="note"><strong>No central identity service:</strong> the verifier and its replay cache are operated by the organization. Nostr relays carry the public event/policy and optional transport; ZION does not host a global membership database.</div></section>
+
+<section class="section" id="wire"><div class="kicker">5 / Proposed wire profile</div><h2>Ephemeral challenge, proof, and receipt</h2>
+<p>To avoid persistent public check-in events, the proposed request/response kinds are ephemeral Nostr kinds in the <code>20000–29999</code> range. The exact numbers are provisional and must be checked against the current kind registry before implementation. NIP-01 says ephemeral events are not expected to be stored by relays; ZIT-16 additionally requires a verifier relay to avoid rebroadcasting private check-in proofs to unrelated clients.</p>
+<table><thead><tr><th>Proposed kind</th><th>Name</th><th>Required fields</th></tr></thead><tbody>
+<tr><td>20079</td><td>Check-in challenge</td><td>Organizer-signed; event coordinate (<code>a</code>), policy address (<code>a</code>), verifier audience (<code>p</code>), challenge id (<code>d</code>), nonce, <code>issued_at</code>, <code>expires_at</code>, protocol version. Challenge is single-use per nullifier and has a short lifetime.</td></tr>
+<tr><td>20080</td><td>Proof submission</td><td>One-time holder <code>pubkey</code>; event coordinate; policy address; challenge event id; nonce; audience; expiry; proof adapter/version; event-scoped nullifier; proof bytes. It contains no raw credential, name, date of birth, email, or long-lived holder pubkey.</td></tr>
+<tr><td>20081</td><td>Check-in receipt</td><td>Verifier-signed; event coordinate; policy version; result; time; request id; optional opaque receipt id. The user keeps it locally. It must not include ballot-like selections, raw credential data, or a globally reusable subject identifier.</td></tr>
+</tbody></table>
+<p>These are proposed ZIT application event kinds, not assigned or standardized NIPs. Event identifiers and policy coordinates use the Nostr event/tag conventions; proof serialization is delegated to the selected proof adapter.</p>
+<h3>Proof statement and public inputs</h3>
+<p>A conforming proof adapter must prove, at minimum, that the holder possesses an unexpired credential from an allowed issuer, satisfies the requested membership predicate, and controls the secret used to derive the nullifier. Public inputs are limited to the policy hash, issuer/key reference, event coordinate, verifier audience, challenge id/nonce, expiry, one-time signing key, and nullifier.</p>
+<div class="code">nullifier = PRF(holder_secret, policy_namespace || event_coordinate)
+
+proof_statement = valid_credential
+               AND allowed_issuer
+               AND requested_membership_predicate
+               AND holder_controls(holder_secret)
+               AND nullifier_matches(holder_secret, policy_namespace, event_coordinate)
+               AND challenge_matches(nonce, audience, policy_hash, expiry)</div>
+<p>The nullifier is stable within one event and policy to prevent double check-in, and must be unlinkable across different events. A challenge nonce alone is not a sufficient duplicate-prevention key because a holder could request another challenge.</p></section>
+
+<section class="section" id="privacy"><div class="kicker">6 / Privacy modes</div><h2>Default to proof of eligibility, not identity disclosure</h2>
+<table><thead><tr><th>Mode</th><th>Organizer learns</th><th>Default</th></tr></thead><tbody>
+<tr><td>Count-only</td><td>Valid membership check-in and an event-scoped nullifier; no member name.</td><td>Yes</td></tr>
+<tr><td>Named attendance</td><td>Selected member attributes or an organization-scoped identifier.</td><td>No; requires clear purpose and holder disclosure.</td></tr>
+<tr><td>Public attendance</td><td>Anyone able to read the relay may observe check-in activity.</td><td>Disabled. Requires explicit event policy and holder-facing disclosure.</td></tr>
+</tbody></table>
+<p>Public Nostr event metadata can reveal that a person is interested in an event. Check-in proofs should go to the organizer's private verifier boundary. When a self-hosted relay verifies the proof, it must not store or publicly broadcast the proof event. It may store a minimal spent-nullifier record scoped to the event for replay prevention, under the organizer's retention policy.</p>
+<p>Nostr event signatures, timestamps, relay access logs, IP addresses, and issuer status lookups can still correlate activity. Proof unlinkability does not hide network metadata. Use one-time signing keys, minimize logs, and avoid public status lookups that identify a credential.</p></section>
+
+<section class="section" id="offline"><div class="kicker">7 / Offline and multi-device behavior</div><h2>Verify locally when the network is unavailable</h2>
+<p>The verifier SDK must support local proof verification using a previously provisioned signed policy/trust bundle and status snapshot when the organization chooses offline operation. The snapshot has a signed version, issue time, expiry, and freshness rule. If the snapshot is beyond policy freshness, the verifier reports “status unavailable” and follows the organizer's documented policy; it must not silently treat unavailable status as valid.</p>
+<p>Single-device offline check-in can enforce one use with a local spent-nullifier store. Multiple disconnected devices cannot guarantee global single-use simultaneously without coordination. A deployment must choose one of: an organization-controlled shared verifier, pre-assigned device partitions, or a documented reconciliation process that flags duplicate nullifiers after reconnect. The result must be visible to operators.</p>
+<p>A phone is optional. The event operator must retain a manual check-in path for people without a device, battery, credential, or compatible app.</p></section>
+
+<section class="section" id="security"><div class="kicker">8 / Security and trust rules</div><h2>Reject ambiguity; bound work</h2>
+<ul>
+<li>Reject expired, wrong-audience, wrong-event, wrong-policy, malformed, unsupported, or replayed proofs.</li>
+<li>Pin allowed issuer keys and proof adapters through organizer policy. Do not accept arbitrary verification keys supplied by a presenter.</li>
+<li>Cap proof size, verification cost, recursion depth, and request rate before invoking expensive cryptography.</li>
+<li>Define status/revocation freshness and outage behavior. The issuer's status service must not learn which holder is checking in.</li>
+<li>Store no proof bytes or raw claims. Keep only the minimum event-scoped spent-nullifier and receipt state needed for check-in and audit, with an explicit retention period.</li>
+<li>Use an authenticated admin path, least-privilege roles, signed policy updates, and audit records for policy/key changes.</li>
+<li>Keep event check-in records separate from member credential storage. Do not link a check-in record to unrelated Nostr social activity.</li>
+<li>Return generic failure classes to presenters so the endpoint is not a membership-enumeration oracle; retain detailed diagnostics only in access-controlled operator logs.</li>
+<li>Fail closed on invalid proofs. Provide a human/alternate check-in procedure for verifier outage or inaccessible credentials.</li>
+</ul></section>
+
+<section class="section" id="conformance"><div class="kicker">9 / Interoperability and acceptance</div><h2>What a conforming implementation must demonstrate</h2>
+<ul>
+<li>Two independent implementations can verify the same credential/proof profile once a concrete proof adapter is selected.</li>
+<li>Valid, expired, revoked, wrong-event, wrong-audience, altered-proof, and replay cases produce the specified result.</li>
+<li>Repeated check-in under fresh challenges produces the same event-scoped nullifier and is rejected after the first accepted check-in.</li>
+<li>Different event coordinates produce unlinkable nullifiers, with no holder master pubkey exposed in the proof event.</li>
+<li>The verifier can run without ZION-operated endpoints and can use an agency/organization-controlled trust bundle, status source, replay store, and audit sink.</li>
+<li>Privacy-mode tests confirm proof content is not persisted or broadcast by a configured private verifier relay.</li>
+<li>Offline mode clearly distinguishes valid proof, stale status, unknown issuer, and local duplicate.</li>
+</ul>
+<div class="note warning"><strong>Not yet selected:</strong> credential format, ZK proof system, issuer key discovery/revocation mechanism, exact event kind allocation, and the cryptographic construction for holder binding/nullifiers. These must be selected and audited before production use. This ZIT does not claim TX-RAMP, ID2020, NIP, or election certification.</div>
+</section>
+
+<section class="section" id="references"><div class="kicker">10 / References</div><h2>Existing protocol foundations</h2>
+<ul>
+<li><a href="https://github.com/nostr-protocol/nips/blob/master/01.md">NIP-01</a>: event structure, standard tags, and ephemeral kind range.</li>
+<li><a href="https://github.com/nostr-protocol/nips/blob/master/52.md">NIP-52</a>: date- and time-based event announcements (<code>31922</code>/<code>31923</code>).</li>
+<li><a href="https://github.com/nostr-protocol/nips/blob/master/59.md">NIP-59</a>: gift wrap, suitable for encrypted message delivery but not proof inspection by an intermediate relay.</li>
+<li><a href="https://www.w3.org/TR/vc-data-model/">W3C Verifiable Credentials Data Model 2.0</a>: credential representation baseline; this ZIT does not choose its proof suite.</li>
+</ul>
+</section>
+</main>
+<footer class="foot">ZION · Zero-trust Identity On Nostr <nav><a href="index.html">Field guide</a><a href="protocol.html">Protocol</a><a href="architecture.html">Architecture</a><a href="index.html#zits">All ZIT specs</a></nav><p>ZIT-16 is a draft proposal. Its wire kinds and cryptographic adapters remain unimplemented.</p></footer>
+</div>
+</body>
+</html>

@@ -2,6 +2,7 @@ import { File } from 'zion/file.js';
 import { bdecode, devlog, fromHex, toHex } from 'zion/utils.js';
 import { EventEmitter } from 'zion/event-emitter.js';
 import { WIRE_MSG } from 'zion/wire.js';
+import { sha1 } from '@noble/hashes/legacy.js';
 import { computeTorrentInfoHash, sha256 } from 'zion/magnet.js';
 
 const DEFAULT_PIECE_LENGTH = 16 * 1024;
@@ -75,7 +76,8 @@ export class Torrent extends EventEmitter {
         super();
         this.client = client;
         this.info_hash = (typeof info_hash === 'string' ? info_hash : toHex(info_hash)).toLowerCase();
-        if (!/^[a-f0-9]{64}$/.test(this.info_hash)) throw new Error('Expected a 32-byte info_hash');
+        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(this.info_hash)) throw new Error('Expected a 20-byte or 32-byte info_hash');
+        this.pieceHashLength = this.info_hash.length / 2;
         this.infoHash = this.info_hash; // Alias for WebTorrent compatibility
         this.magnet = opts.magnet || null;
         this.trackers = opts.trackers || [];
@@ -234,6 +236,7 @@ export class Torrent extends EventEmitter {
         this.lastPieceLength = this.length % this.pieceLength || this.pieceLength;
         this.bitfield = new Array(this.totalPieces).fill(0);
         this.pieceHashes = this._splitPieceHashes(info.pieces);
+        if (this.pieceHashLength === 20 && this.pieceHashes.length !== Math.ceil(this.length / this.pieceLength)) throw new Error('Invalid BitTorrent piece hash count');
         this.files = [];
         this.fileList = [];
 
@@ -287,9 +290,11 @@ export class Torrent extends EventEmitter {
     _splitPieceHashes(buffer) {
         if (!buffer) return [];
         const bytes = normalizeToUint8Array(buffer);
+        const width = this.pieceHashLength;
+        if (bytes.length % width !== 0) throw new Error('Invalid piece hash table length');
         const hashes = [];
-        for (let i = 0; i < bytes.length; i += 32) {
-            hashes.push(bytes.slice(i, i + 32));
+        for (let i = 0; i < bytes.length; i += width) {
+            hashes.push(bytes.slice(i, i + width));
         }
         return hashes;
     }
@@ -352,6 +357,10 @@ export class Torrent extends EventEmitter {
         return new TextEncoder().encode(String(blob));
     }
 
+    async _digestPiece(buffer) {
+        return this.pieceHashLength === 20 ? sha1(buffer) : sha256(buffer);
+    }
+
     async _finalizePiece(index, buffer) {
         const expectedLength = this._pieceSize(index);
         let data = buffer;
@@ -360,8 +369,9 @@ export class Torrent extends EventEmitter {
             data.set(buffer.subarray(0, expectedLength));
         }
         const expectedHash = this.pieceHashes[index];
+        if (this.pieceHashLength === 20 && (!expectedHash || buffer.length !== expectedLength)) throw new Error('Invalid BitTorrent piece');
         if (expectedHash) {
-            const digest = await sha256(data);
+            const digest = await this._digestPiece(data);
             if (!bufferEquals(digest, expectedHash)) {
                 throw new Error(`Piece ${index} hash mismatch while importing`);
             }
@@ -1126,8 +1136,9 @@ export class Torrent extends EventEmitter {
 
     async _verifyAndStorePiece(index, buffer) {
         const expected = this.pieceHashes[index];
+        if (this.pieceHashLength === 20 && (!expected || buffer.length !== this._pieceSize(index))) throw new Error('Invalid BitTorrent piece');
         if (expected) {
-            const digest = await sha256(buffer);
+            const digest = await this._digestPiece(buffer);
             if (!bufferEquals(digest, expected)) {
                 throw new Error(`Piece ${index} hash mismatch`);
             }

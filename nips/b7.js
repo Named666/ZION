@@ -1,6 +1,7 @@
 // ZION-owned Blossom HTTP helpers (Blossom protocol, NIP-01 auth events).
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { blobChunks } from '../utils.js';
 export const now = () => Math.floor(Date.now()/1000);
 export const oneHour = () => now()+3600;
 const hex64 = value => typeof value==='string' && /^[0-9a-f]{64}$/i.test(value);
@@ -12,9 +13,8 @@ export const getBlobType = blob => blob?.type || '';
 // Blossom addresses the exact blob bytes. Use the same value across mirrors.
 export async function computeBlobSha256(blob) {
   if (blob instanceof Uint8Array) return bytesToHex(sha256(blob));
-  if (typeof blob.stream !== 'function') return bytesToHex(sha256(new Uint8Array(await blob.arrayBuffer())));
   const digest = sha256.create();
-  for await (const chunk of blob.stream()) digest.update(chunk);
+  for await (const chunk of blobChunks(blob)) digest.update(chunk);
   return bytesToHex(digest.digest());
 }
 
@@ -44,10 +44,54 @@ export async function createDeleteAuth(signer,hash,options={}) { return createAu
 export async function createDownloadAuth(signer,hash,options={}) { return createAuthEvent(signer,'get',{message:'Download Blob',...options,blobs:[hash]}); }
 export async function createListAuth(signer,options={}) { return createAuthEvent(signer,'list',{message:'List Blobs',...options}); }
 export async function createMirrorAuth(signer,hash,options={}) { return createAuthEvent(signer,'upload',{message:'Mirror Blob',...options,blobs:[hash]}); }
-let fetcher=globalThis.fetch?.bind(globalThis);
+const defaultFetch = globalThis.fetch?.bind(globalThis);
+let fetcher = defaultFetch;
 export function useFetchImplementation(fn) { if(typeof fn!=='function') throw new TypeError('Expected fetch implementation'); fetcher=fn; }
-async function call(server,path,init={}) { if(!fetcher) throw new Error('fetch is unavailable'); const response=await fetcher(new URL(path,normalize(server)),init); if(!response.ok) throw new Error(`Blossom request failed (${response.status})`); return response; }
-export async function uploadBlob(server,blob,opts={}) { const hash=await computeBlobSha256(blob); const headers={'X-SHA-256':hash,'Content-Type':getBlobType(blob)||'application/octet-stream'}; if(opts.authorization) headers.Authorization=encodeAuthorizationHeader(opts.authorization); const res=await call(server,'/upload',{method:'PUT',headers,body:blob,signal:opts.signal}); return res.json(); }
+async function call(server, path, init = {}, request = fetcher) {
+  if (!request) throw new Error('fetch is unavailable');
+  const response = await request(new URL(path, normalize(server)), init);
+  if (!response.ok) {
+    const error = new Error(`Blossom request failed (${response.status})`);
+    error.status = response.status;
+    error.reason = response.headers?.get?.('X-Reason') || '';
+    throw error;
+  }
+  return response;
+}
+// Fetch cannot report bytes transmitted. Keep the existing transport for
+// injected clients, non-browser runtimes and callers that don't need progress.
+function uploadWithProgress(url, { method, body, headers, signal, onProgress }) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    const cleanup = () => signal?.removeEventListener('abort', abort);
+    xhr.open(method, url.href);
+    for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
+    xhr.upload.onprogress = event => onProgress(event.loaded, event.lengthComputable ? event.total : body.size);
+    xhr.onload = () => resolve({
+      status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300,
+      headers: { get: name => xhr.getResponseHeader(name) },
+      json: () => JSON.parse(xhr.responseText)
+    });
+    xhr.onerror = () => reject(new TypeError('Network error during upload.'));
+    xhr.onabort = () => reject(signal?.reason ?? new DOMException('Upload cancelled', 'AbortError'));
+    xhr.onloadend = cleanup;
+    signal?.addEventListener('abort', abort, { once: true });
+    try { xhr.send(body); } catch (error) { cleanup(); reject(error); }
+  });
+}
+
+export async function uploadBlob(server, blob, { authorization, signal, onProgress } = {}) {
+  const hash = await computeBlobSha256(blob);
+  signal?.throwIfAborted();
+  const headers = { 'X-SHA-256': hash, 'Content-Type': getBlobType(blob) || 'application/octet-stream' };
+  if (authorization) headers.Authorization = encodeAuthorizationHeader(authorization);
+  const request = onProgress && fetcher === defaultFetch && typeof XMLHttpRequest === 'function'
+    ? uploadWithProgress : fetcher;
+  const res = await call(server, '/upload', { method:'PUT', headers, body:blob, signal, onProgress }, request);
+  return res.json();
+}
 export async function downloadBlob(server,hash,opts={}) { if(!hex64(hash)) throw new TypeError('Expected SHA-256 hash'); const headers=opts.authorization?{Authorization:encodeAuthorizationHeader(opts.authorization)}:{}; return call(server,`/${hash}${opts.extension?'.'+String(opts.extension).replace(/^\./,''):''}`,{headers,signal:opts.signal}); }
 export async function listBlobs(server,pubkey,opts={}) { const url=new URL(`/list/${pubkey}`,normalize(server)); for(const k of ['cursor','limit','since','until']) if(opts[k]!=null) url.searchParams.set(k,String(opts[k])); const response=await call(server,url.pathname+url.search,{signal:opts.signal}); return response.json(); }
 export async function* iterateBlobs(server,pubkey,opts={}) { let cursor=opts.cursor; while(true) { const page=await listBlobs(server,pubkey,{...opts,cursor}); if(!page.length) return; yield page; if(opts.limit&&page.length<opts.limit) return; cursor=page.at(-1)?.sha256; if(!cursor) return; } }

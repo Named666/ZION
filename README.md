@@ -34,7 +34,7 @@ The ZION Interoperability Texts are in [`docs/`](docs/). ZIT-01 through ZIT-07 a
 
 Use `client.seed(files)` to hash/import local files and publish an announcement, or `client.add(magnet)` to start a download. `await client.publish(template)` returns the signed event after relay acceptance. Files can be read progressively through their async iterator or Web `ReadableStream`.
 
-The current profile uses SHA-256 piece digests, a 32-byte SHA-256 content identifier, kind-30600 announcements, kind-21600 signaling events, and ZION's WIRE protocol over WebRTC. Its 64-hex `urn:btih` magnet form is ZION-specific; it is not a standard BitTorrent v1 info hash. The optional shared-key encryption helpers are not automatically used by signaling or WIRE.
+The current profile uses SHA-256 piece digests, a 32-byte SHA-256 content identifier, kind-30600 announcements, kind-21600 signaling events, and ZION's WIRE protocol over WebRTC. Its 64-hex `urn:256ih` magnet form is ZION-specific; it is not a standard BitTorrent v1 info hash. The optional shared-key encryption helpers are not automatically used by signaling or WIRE.
 
 ## Relay Chord DSHT
 
