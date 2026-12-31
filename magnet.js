@@ -2,13 +2,13 @@ import { sha256 as digestSha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { bencode, blobChunks } from 'zion/utils.js';
 
-// Parse a ZION magnet and return the 64-character torrent info hash.
+// Accept legacy ZION btih and canonical 256ih; both require a SHA-256 hash.
 export function parseMagnet(magnetUrl) {
   if (typeof magnetUrl !== 'string') return null;
   try {
     const url = new URL(magnetUrl);
     if (url.protocol !== 'magnet:') return null;
-    const match = /^urn:256ih:([a-f0-9]{64})$/i.exec(url.searchParams.get('xt') || '');
+    const match = /^urn:(?:256ih|btih):([a-f0-9]{64})$/i.exec(url.searchParams.get('xt') || '');
     return match ? match[1].toLowerCase() : null;
   } catch { return null; }
 }
