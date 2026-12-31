@@ -548,9 +548,10 @@ export class DHT extends EventEmitter {
      * @returns {Promise<Torrent>} The created Torrent instance
      */
     async add(magnetUri, opts = {}) {
-        await this._ensureIdentity();
         const parsed = parseTorrentMagnet(magnetUri);
-        if (!parsed) throw new Error('Expected a SHA-256 infohash or a Nostr torrent magnet');
+        if (!parsed) throw new Error('Expected a torrent magnet, SHA-256 infohash or NIP-35 event');
+        if (parsed.format === 'bittorrent-v1') throw new Error('BitTorrent v1 transport is not implemented yet');
+        await this._ensureIdentity();
         const { hash: info_hash, author, relays } = parsed;
         const magnet = /^magnet:/i.test(magnetUri.trim()) ? magnetUri.trim() : null;
 
